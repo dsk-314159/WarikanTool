@@ -1,0 +1,1214 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:,">
+<title>割り勘・立替精算</title>
+<style>
+  :root{
+    color-scheme:light dark;
+    --ink:#14202e; --muted:#5a6b7d;
+    --accent:#0071e3; --accent2:#00a99a; --accent-ink:#ffffff;
+    --accent-soft:rgba(0,113,227,.13);
+    --amber:#b25e09; --amber-soft:rgba(255,159,10,.16);
+    --danger:#d70015; --danger-soft:rgba(255,59,48,.13);
+    --pos:#1d7a3a;
+    --glass:rgba(255,255,255,.52);
+    --glass-strong:rgba(255,255,255,.72);
+    --glass-soft:rgba(255,255,255,.34);
+    --glass-border:rgba(255,255,255,.72);
+    --glass-line:rgba(20,40,70,.10);
+    --field:rgba(255,255,255,.46);
+    --highlight:inset 0 1px 0 rgba(255,255,255,.85), inset 0 -1px 0 rgba(255,255,255,.25);
+    --shadow:0 12px 40px rgba(31,64,110,.14), 0 2px 10px rgba(31,64,110,.08);
+    --shadow-sm:0 6px 22px rgba(31,64,110,.12);
+    --radius:26px;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --ink:#f2f6fb; --muted:#a9b8c9;
+      --accent:#0a84ff; --accent2:#00c7be; --accent-ink:#ffffff;
+      --accent-soft:rgba(10,132,255,.22);
+      --amber:#ffb340; --amber-soft:rgba(255,159,10,.18);
+      --danger:#ff6961; --danger-soft:rgba(255,69,58,.18);
+      --pos:#30d158;
+      --glass:rgba(28,38,56,.46);
+      --glass-strong:rgba(38,50,72,.62);
+      --glass-soft:rgba(255,255,255,.07);
+      --glass-border:rgba(255,255,255,.20);
+      --glass-line:rgba(255,255,255,.10);
+      --field:rgba(10,16,28,.34);
+      --highlight:inset 0 1px 0 rgba(255,255,255,.28), inset 0 -1px 0 rgba(255,255,255,.05);
+      --shadow:0 16px 44px rgba(0,0,0,.42), 0 2px 12px rgba(0,0,0,.30);
+      --shadow-sm:0 8px 26px rgba(0,0,0,.36);
+    }
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0; color:var(--ink); overflow-x:hidden; min-height:100vh;
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP",system-ui,sans-serif;
+    line-height:1.55; letter-spacing:.01em;
+    background:linear-gradient(160deg,#dfeaff 0%,#e7f6f1 42%,#fdf0e2 78%,#f3e8ff 100%);
+    padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px));
+  }
+  @media (prefers-color-scheme: dark){
+    body{background:linear-gradient(160deg,#071224 0%,#0a1a24 45%,#160f26 100%)}
+  }
+  /* soft coloured light blobs behind the glass */
+  body::before,body::after{
+    content:""; position:fixed; inset:-18vmax; z-index:0; pointer-events:none;
+  }
+  body::before{
+    background:
+      radial-gradient(38vmax 38vmax at 12% 8%, rgba(64,156,255,.55), rgba(64,156,255,0) 62%),
+      radial-gradient(34vmax 34vmax at 88% 18%, rgba(0,199,190,.48), rgba(0,199,190,0) 62%),
+      radial-gradient(30vmax 30vmax at 78% 88%, rgba(255,159,10,.40), rgba(255,159,10,0) 64%),
+      radial-gradient(36vmax 36vmax at 8% 92%, rgba(191,90,242,.36), rgba(191,90,242,0) 64%);
+    filter:blur(46px) saturate(1.25);
+  }
+  body::after{
+    background:
+      radial-gradient(22vmax 22vmax at 55% 42%, rgba(255,255,255,.55), rgba(255,255,255,0) 65%),
+      radial-gradient(18vmax 18vmax at 30% 70%, rgba(255,100,130,.28), rgba(255,100,130,0) 65%);
+    filter:blur(60px);
+  }
+  @media (prefers-color-scheme: dark){
+    body::before{opacity:.62}
+    body::after{opacity:.35}
+  }
+  header.top,.wrap{position:relative;z-index:1}
+  button,input,select,textarea{font:inherit;color:inherit}
+  button{cursor:pointer;-webkit-tap-highlight-color:transparent}
+  .wrap{max-width:880px;margin:0 auto;padding:0 16px 56px}
+
+  .glass,section.card,.tabs-inner,.modal{
+    background:var(--glass);
+    -webkit-backdrop-filter:blur(22px) saturate(1.7);
+    backdrop-filter:blur(22px) saturate(1.7);
+    border:1px solid var(--glass-border);
+    box-shadow:var(--highlight),var(--shadow);
+  }
+  @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+    section.card,.tabs-inner,.modal,.top-inner{background:var(--glass-strong)}
+  }
+
+  /* ---------- header : floating glass hero ---------- */
+  header.top{padding:calc(16px + env(safe-area-inset-top,0px)) 16px 4px}
+  .top-inner{
+    max-width:848px;margin:0 auto;padding:20px 22px 22px;border-radius:30px;
+    background:var(--glass);
+    -webkit-backdrop-filter:blur(26px) saturate(1.8);
+    backdrop-filter:blur(26px) saturate(1.8);
+    border:1px solid var(--glass-border);
+    box-shadow:var(--highlight),var(--shadow);
+  }
+  .top-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .app-name{font-size:13px;font-weight:700;letter-spacing:.12em;color:var(--muted)}
+  .sync-dot{
+    display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--muted);
+    background:var(--glass-soft);border:1px solid var(--glass-border);border-radius:999px;padding:4px 11px;
+    box-shadow:var(--highlight);
+  }
+  .sync-dot i{width:8px;height:8px;border-radius:50%;background:#98a5b3;display:inline-block;flex:none}
+  .sync-dot.on i{background:#30d158;box-shadow:0 0 8px rgba(48,209,88,.8)}
+  header.top input.group-name{
+    width:100%;margin-top:12px;background:transparent;border:none;outline:none;border-radius:0;min-height:0;
+    color:var(--ink);font-size:clamp(27px,6.4vw,38px);font-weight:800;line-height:1.22;letter-spacing:-.01em;
+    padding:2px 0;border-bottom:2px dashed var(--glass-line);transition:border-color .25s;
+  }
+  header.top input.group-name:focus{background:transparent;border-bottom:2px solid var(--accent)}
+  .group-name::placeholder{color:var(--muted);opacity:.55}
+  .group-hint{font-size:12.5px;color:var(--muted);margin-top:7px}
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:18px}
+  .stat{
+    background:var(--glass-soft);border:1px solid var(--glass-border);border-radius:20px;
+    padding:12px 14px;min-width:0;box-shadow:var(--highlight);
+    -webkit-backdrop-filter:blur(14px) saturate(1.5);backdrop-filter:blur(14px) saturate(1.5);
+  }
+  .stat .label{font-size:11.5px;font-weight:600;color:var(--muted);letter-spacing:.05em}
+  .stat .value{font-size:clamp(17px,4.4vw,23px);font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+  .stat .value small{font-size:12px;font-weight:600;color:var(--muted)}
+
+  /* ---------- floating pill tab bar ---------- */
+  nav.tabs{position:sticky;top:calc(10px + env(safe-area-inset-top,0px));z-index:20;padding:14px 2px 6px}
+  .tabs-inner{
+    display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;border-radius:999px;padding:5px;
+    box-shadow:var(--highlight),var(--shadow-sm);
+  }
+  .tab-btn{
+    border:1px solid transparent;background:transparent;border-radius:999px;min-height:46px;
+    font-weight:700;font-size:15px;color:var(--muted);
+    display:flex;align-items:center;justify-content:center;gap:6px;
+    transition:background .3s,color .3s,box-shadow .3s,transform .15s;
+  }
+  .tab-btn:active{transform:scale(.96)}
+  .tab-btn[aria-selected="true"]{
+    color:var(--ink);background:var(--glass-strong);border-color:var(--glass-border);
+    box-shadow:var(--highlight),0 4px 16px rgba(31,64,110,.16);
+  }
+  .tab-badge{background:var(--amber-soft);color:var(--amber);border-radius:999px;font-size:11px;font-weight:800;padding:1px 7px}
+  @keyframes tabIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+  #tab-record,#tab-settle,#tab-settings{animation:tabIn .38s cubic-bezier(.22,.9,.3,1)}
+
+  /* ---------- cards & forms ---------- */
+  section.card{border-radius:var(--radius);padding:22px;margin-top:18px}
+  section.card > h2{margin:0 0 4px;font-size:18px;font-weight:800;letter-spacing:-.01em}
+  section.card > .sub{margin:0 0 16px;font-size:13.5px;color:var(--muted)}
+  label.field{display:block;margin-bottom:15px}
+  label.field > span{display:block;font-size:13px;font-weight:700;margin-bottom:7px;color:var(--muted)}
+  label.field > span .req{color:var(--danger);font-size:11px;margin-left:4px}
+  input[type="text"],input[type="url"],input[type="password"],input[type="date"],select,textarea{
+    width:100%;min-height:50px;padding:12px 15px;border:1px solid var(--glass-border);
+    border-radius:16px;background:var(--field);outline:none;font-size:16px;
+    box-shadow:inset 0 1px 3px rgba(20,40,70,.07),var(--highlight);
+    -webkit-backdrop-filter:blur(12px) saturate(1.4);backdrop-filter:blur(12px) saturate(1.4);
+    transition:border-color .2s,box-shadow .2s,background .2s;
+  }
+  input:focus,select:focus,textarea:focus{
+    border-color:var(--accent);background:var(--glass-strong);
+    box-shadow:0 0 0 4px var(--accent-soft),var(--highlight);
+  }
+  ::placeholder{color:var(--muted);opacity:.6}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  @media (max-width:560px){.grid2{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}section.card{padding:19px}}
+  .amount-wrap{position:relative;display:block}
+  .amount-wrap .yen{position:absolute;left:15px;top:50%;transform:translateY(-50%);font-weight:800;color:var(--muted)}
+  .amount-wrap input{padding-left:36px;font-weight:800;font-size:20px;font-variant-numeric:tabular-nums}
+  .btn{
+    display:inline-flex;align-items:center;justify-content:center;gap:8px;
+    min-height:50px;padding:12px 22px;border-radius:999px;border:1px solid var(--glass-border);
+    background:var(--glass-strong);font-weight:700;font-size:15px;text-decoration:none;color:var(--ink);
+    box-shadow:var(--highlight),var(--shadow-sm);
+    -webkit-backdrop-filter:blur(16px) saturate(1.6);backdrop-filter:blur(16px) saturate(1.6);
+    transition:transform .16s cubic-bezier(.3,1.4,.5,1),box-shadow .2s,opacity .2s;
+  }
+  .btn:hover{transform:translateY(-1px)}
+  .btn:active{transform:scale(.965)}
+  .btn.primary{
+    background:linear-gradient(160deg,rgba(90,200,250,.92),var(--accent) 45%,var(--accent2) 130%);
+    border-color:rgba(255,255,255,.5);color:var(--accent-ink);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.65),inset 0 -8px 16px rgba(0,60,140,.18),0 10px 26px rgba(0,113,227,.34);
+  }
+  .btn.danger{background:var(--danger-soft);border-color:transparent;color:var(--danger);box-shadow:var(--highlight)}
+  .btn.small{min-height:42px;padding:8px 16px;font-size:13.5px}
+  .btn.block{width:100%}
+  .btn[disabled]{opacity:.45;cursor:not-allowed;transform:none}
+  .btn-row{display:flex;gap:10px;flex-wrap:wrap}
+  .btn-row .btn{flex:1}
+  .form-error{display:none;background:var(--danger-soft);color:var(--danger);border:1px solid rgba(255,59,48,.25);border-radius:16px;padding:11px 15px;font-size:13.5px;font-weight:600;margin-bottom:15px}
+  .form-error.show{display:block}
+
+  /* members */
+  .member-add{display:flex;gap:10px}
+  .member-add input{flex:1;min-width:0}
+  .member-add .btn{flex:none}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:15px}
+  .chip{
+    display:inline-flex;align-items:center;gap:8px;background:var(--accent-soft);
+    border:1px solid var(--glass-border);box-shadow:var(--highlight);
+    border-radius:999px;padding:6px 8px 6px 15px;font-weight:700;font-size:14.5px;min-height:42px;
+    -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
+  }
+  .chip button{
+    border:none;background:rgba(120,140,165,.22);color:inherit;width:28px;height:28px;border-radius:50%;
+    font-size:15px;line-height:1;display:flex;align-items:center;justify-content:center;padding:0;
+    transition:transform .15s;
+  }
+  .chip button:active{transform:scale(.88)}
+  .empty{
+    border:1.5px dashed var(--glass-line);border-radius:20px;padding:20px;text-align:center;
+    color:var(--muted);font-size:14px;background:var(--glass-soft);
+  }
+  .empty strong{display:block;color:var(--ink);font-size:15px;margin-bottom:4px}
+
+  /* participant checkboxes */
+  .participants{display:flex;flex-wrap:wrap;gap:8px}
+  .p-chip{
+    display:inline-flex;align-items:center;gap:8px;min-height:48px;padding:10px 16px;
+    border:1px solid var(--glass-border);border-radius:999px;background:var(--field);
+    box-shadow:var(--highlight);font-weight:700;font-size:14.5px;cursor:pointer;user-select:none;
+    -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
+    transition:background .22s,border-color .22s,transform .15s,color .22s;
+  }
+  .p-chip:active{transform:scale(.96)}
+  .p-chip input{width:19px;height:19px;accent-color:var(--accent);margin:0;flex:none}
+  .p-chip:has(input:checked){background:var(--accent-soft);border-color:var(--accent)}
+  .p-chip:has(input:not(:checked)){color:var(--muted)}
+  .p-tools{display:flex;gap:8px;margin-top:10px}
+  .link-btn{border:none;background:none;color:var(--accent);font-weight:700;font-size:13.5px;min-height:38px;padding:6px 10px;border-radius:999px;transition:transform .15s}
+  .link-btn:active{transform:scale(.94)}
+
+  /* expense list */
+  .expense{
+    border:1px solid var(--glass-border);border-radius:20px;padding:16px 17px;margin-bottom:11px;
+    background:var(--glass-soft);box-shadow:var(--highlight);
+    -webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4);
+  }
+  .expense-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+  .expense-title{font-weight:800;font-size:16.5px;min-width:0;overflow-wrap:anywhere}
+  .expense-amount{font-weight:800;font-size:20px;white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+  .expense-meta{font-size:13px;color:var(--muted);margin-top:5px;overflow-wrap:anywhere}
+  .expense-meta .payer{color:var(--amber);font-weight:700}
+  .expense-actions{display:flex;gap:8px;margin-top:12px}
+  .expense-actions .btn{flex:1}
+  .list-total{display:flex;justify-content:space-between;align-items:baseline;border-top:1px solid var(--glass-line);padding-top:15px;margin-top:6px;font-weight:800}
+  .list-total .num{font-size:24px;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+
+  /* settlement */
+  .balance{padding:14px 0;border-bottom:1px solid var(--glass-line)}
+  .balance:last-child{border-bottom:none}
+  .balance-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+  .balance-name{font-weight:800;font-size:16.5px}
+  .balance-num{font-weight:800;font-size:20px;white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+  .balance-num.pos{color:var(--pos)}
+  .balance-num.neg{color:var(--danger)}
+  .balance-num.zero{color:var(--muted)}
+  .balance-detail{font-size:12.5px;color:var(--muted);margin-top:3px;font-variant-numeric:tabular-nums}
+  .bar-track{height:9px;border-radius:99px;background:var(--field);border:1px solid var(--glass-border);margin-top:9px;overflow:hidden;box-shadow:inset 0 1px 3px rgba(20,40,70,.10)}
+  .bar{height:100%;border-radius:99px;background:linear-gradient(90deg,#30d158,#00c7be);min-width:0;transition:width .45s cubic-bezier(.22,.9,.3,1)}
+  .bar.neg{background:linear-gradient(90deg,#ff6961,#ff9f0a)}
+  .transfer{
+    display:flex;align-items:center;gap:11px;border-radius:22px;padding:17px 18px;margin-bottom:11px;
+    background:linear-gradient(140deg,rgba(48,209,88,.20),rgba(0,199,190,.14));
+    border:1px solid var(--glass-border);box-shadow:var(--highlight),var(--shadow-sm);
+    -webkit-backdrop-filter:blur(16px) saturate(1.5);backdrop-filter:blur(16px) saturate(1.5);
+  }
+  .transfer .who{font-weight:800;font-size:16.5px;min-width:0;overflow-wrap:anywhere}
+  .transfer .arrow{color:var(--pos);font-weight:900;font-size:19px;flex:none}
+  .transfer .amt{margin-left:auto;font-weight:900;font-size:22px;white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+  .settled{text-align:center;padding:24px 12px;font-size:16.5px;font-weight:800;color:var(--pos)}
+  .note{font-size:12.5px;color:var(--muted);margin-top:12px}
+
+  /* settings */
+  .sync-status{border-radius:16px;padding:13px 16px;font-size:13.5px;margin-top:15px;display:none;overflow-wrap:anywhere;border:1px solid var(--glass-border)}
+  .sync-status.show{display:block}
+  .sync-status.ok{background:var(--accent-soft);color:var(--ink)}
+  .sync-status.err{background:var(--danger-soft);color:var(--danger);font-weight:600}
+  .sync-status.info{background:var(--amber-soft);color:var(--ink)}
+  .last-sync{font-size:13px;color:var(--muted);margin-top:11px}
+  ol.steps{margin:0 0 15px;padding-left:22px;font-size:14px}
+  ol.steps li{margin-bottom:8px}
+  code.inline{background:var(--field);border:1px solid var(--glass-border);border-radius:7px;padding:1px 6px;font-size:.92em;font-family:ui-monospace,Menlo,Consolas,monospace}
+  textarea.code{
+    font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.5;
+    min-height:300px;white-space:pre;overflow:auto;border-radius:18px;
+  }
+
+  /* toast & modal */
+  #toast{
+    position:fixed;left:50%;transform:translate(-50%,16px) scale(.96);z-index:60;
+    bottom:calc(22px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
+    background:rgba(22,32,46,.72);color:#f5f9ff;font-weight:700;font-size:14px;
+    -webkit-backdrop-filter:blur(20px) saturate(1.6);backdrop-filter:blur(20px) saturate(1.6);
+    border:1px solid rgba(255,255,255,.28);
+    padding:13px 22px;border-radius:999px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 14px 36px rgba(0,0,0,.30);
+    opacity:0;pointer-events:none;transition:opacity .28s,transform .28s cubic-bezier(.3,1.3,.5,1);max-width:92vw;text-align:center;
+  }
+  #toast.show{opacity:1;transform:translate(-50%,0) scale(1)}
+  .modal-back{
+    position:fixed;inset:0;background:rgba(10,20,36,.38);z-index:50;display:none;
+    align-items:center;justify-content:center;padding:20px;
+    -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+  }
+  .modal-back.show{display:flex}
+  @keyframes modalIn{from{opacity:0;transform:scale(.92) translateY(10px)}to{opacity:1;transform:none}}
+  .modal{border-radius:28px;padding:24px;max-width:420px;width:100%;animation:modalIn .32s cubic-bezier(.22,1.2,.36,1)}
+  .modal h3{margin:0 0 8px;font-size:17.5px;font-weight:800}
+  .modal p{margin:0 0 19px;font-size:14px;color:var(--muted);overflow-wrap:anywhere}
+  [hidden]{display:none !important}
+  @media (prefers-reduced-motion: reduce){*{transition:none !important;animation:none !important}}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="top-inner">
+    <div class="top-row">
+      <span class="app-name">割り勘・立替精算</span>
+      <span class="sync-dot" id="syncDot"><i></i><span id="syncDotText">ローカル保存</span></span>
+    </div>
+    <input class="group-name" id="groupName" type="text" placeholder="グループ名を入力" maxlength="60" aria-label="グループ（イベント）名">
+    <div class="group-hint">例：沖縄旅行、忘年会、合宿 など（タップして編集）</div>
+    <div class="stats">
+      <div class="stat"><div class="label">合計支出</div><div class="value" id="statTotal">¥0</div></div>
+      <div class="stat"><div class="label">メンバー</div><div class="value" id="statMembers">0<small> 人</small></div></div>
+      <div class="stat"><div class="label">支出</div><div class="value" id="statExpenses">0<small> 件</small></div></div>
+      <div class="stat"><div class="label">精算の送金</div><div class="value" id="statTransfers">0<small> 件</small></div></div>
+    </div>
+  </div>
+</header>
+
+<div class="wrap">
+  <nav class="tabs" aria-label="画面切り替え">
+    <div class="tabs-inner" role="tablist">
+      <button class="tab-btn" role="tab" data-tab="record" aria-selected="true">記録</button>
+      <button class="tab-btn" role="tab" data-tab="settle" aria-selected="false">精算<span class="tab-badge" id="settleBadge" hidden>0</span></button>
+      <button class="tab-btn" role="tab" data-tab="settings" aria-selected="false">設定・同期</button>
+    </div>
+  </nav>
+
+  <!-- ============ 記録 ============ -->
+  <div id="tab-record">
+    <section class="card">
+      <h2>メンバー</h2>
+      <p class="sub">割り勘に参加する人を追加してください。</p>
+      <form class="member-add" id="memberForm">
+        <input type="text" id="memberName" placeholder="名前（例：たろう）" maxlength="30" autocomplete="off" aria-label="メンバー名">
+        <button class="btn primary" type="submit">追加</button>
+      </form>
+      <div class="chips" id="memberChips"></div>
+      <div class="empty" id="memberEmpty" style="margin-top:14px">
+        <strong>まだメンバーがいません</strong>
+        上の欄に名前を入れて「追加」を押してください。2人以上登録すると支出を記録できます。
+      </div>
+    </section>
+
+    <section class="card" id="expenseFormCard">
+      <h2 id="expenseFormTitle">支出を追加</h2>
+      <p class="sub">誰かが立て替えた支払いを記録します。</p>
+      <div class="form-error" id="expenseError" role="alert"></div>
+      <form id="expenseForm">
+        <label class="field"><span>内容<span class="req">必須</span></span>
+          <input type="text" id="expTitle" placeholder="例：居酒屋、タクシー、ホテル代" maxlength="80" autocomplete="off">
+        </label>
+        <div class="grid2">
+          <label class="field"><span>金額<span class="req">必須</span></span>
+            <span class="amount-wrap"><span class="yen">¥</span>
+              <input type="text" id="expAmount" inputmode="numeric" placeholder="0" autocomplete="off">
+            </span>
+          </label>
+          <label class="field"><span>日付</span>
+            <input type="date" id="expDate">
+          </label>
+        </div>
+        <label class="field"><span>支払った人（立替えた人）</span>
+          <select id="expPayer"></select>
+        </label>
+        <div class="field" style="margin-bottom:16px">
+          <span style="display:block;font-size:13px;font-weight:700;margin-bottom:6px">割り勘の対象メンバー</span>
+          <div class="participants" id="expParticipants"></div>
+          <div class="p-tools">
+            <button type="button" class="link-btn" id="selectAllBtn">全員選択</button>
+            <button type="button" class="link-btn" id="selectNoneBtn">全員解除</button>
+          </div>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn" id="cancelEditBtn" hidden>編集をやめる</button>
+          <button type="submit" class="btn primary" id="expenseSubmitBtn">支出を追加する</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2>支出一覧</h2>
+      <p class="sub" id="expenseListSub">記録した支出が新しい順に並びます。</p>
+      <div id="expenseList"></div>
+      <div class="empty" id="expenseEmpty">
+        <strong>支出はまだありません</strong>
+        メンバーを登録したら、上のフォームから最初の支出を追加してください。
+      </div>
+      <div class="list-total" id="expenseTotalRow" hidden>
+        <span>合計</span><span class="num" id="expenseTotal">¥0</span>
+      </div>
+    </section>
+  </div>
+
+  <!-- ============ 精算 ============ -->
+  <div id="tab-settle" hidden>
+    <section class="card">
+      <h2>誰が誰にいくら払うか</h2>
+      <p class="sub">送金の回数が少なくなるように自動でまとめています。</p>
+      <div id="transferList"></div>
+      <div class="empty" id="transferEmpty">
+        <strong>精算するものがありません</strong>
+        メンバーと支出を登録すると、ここに送金の組み合わせが表示されます。
+      </div>
+      <button class="btn primary block" id="copyResultBtn" style="margin-top:14px">精算結果をコピーする</button>
+      <p class="note">LINEなどに貼り付けられる文章でコピーします。</p>
+    </section>
+
+    <section class="card">
+      <h2>各自の収支</h2>
+      <p class="sub">収支 ＝ 払った額 − 負担額。プラスは受け取る分、マイナスは支払う分です。</p>
+      <div id="balanceList"></div>
+      <div class="empty" id="balanceEmpty">
+        <strong>まだ計算できません</strong>
+        メンバーを登録してください。
+      </div>
+      <p class="note">割り切れない端数は、対象メンバーの先頭から1円ずつ加算して調整し、合計がぴったり合うようにしています。</p>
+    </section>
+  </div>
+
+  <!-- ============ 設定・同期 ============ -->
+  <div id="tab-settings" hidden>
+    <section class="card">
+      <h2>同期（任意）</h2>
+      <p class="sub">Cloudflare Worker + KV を使うと、スマホとPCなど複数端末で同じデータを共有できます。未設定の場合はこのブラウザ内だけに保存されます。</p>
+      <label class="field"><span>中継Worker URL</span>
+        <input type="url" id="setWorkerUrl" placeholder="https://xxxx.yourname.workers.dev" autocomplete="off" autocapitalize="off" spellcheck="false">
+      </label>
+      <div class="grid2">
+        <label class="field"><span>ルームID</span>
+          <input type="text" id="setRoomId" placeholder="例：okinawa-2027" autocomplete="off" autocapitalize="off" spellcheck="false">
+        </label>
+        <label class="field"><span>合言葉</span>
+          <input type="password" id="setKey" placeholder="Workerの ACCESS_KEY と同じ値" autocomplete="off">
+        </label>
+      </div>
+      <p class="note" style="margin-top:0">設定はこのブラウザに保存されます。同じルームIDと合言葉を入れた端末同士で共有できます。</p>
+      <div class="btn-row">
+        <button class="btn" id="syncLoadBtn">サーバーから読み込む</button>
+        <button class="btn primary" id="syncSaveBtn">サーバーへ保存する</button>
+      </div>
+      <div class="sync-status" id="syncStatus" role="status"></div>
+      <div class="last-sync" id="lastSync">最終同期：まだ同期していません</div>
+    </section>
+
+    <section class="card">
+      <h2>Worker側の準備</h2>
+      <p class="sub">同期を使う場合だけ必要です。Cloudflare ダッシュボードで次の手順を行ってください。</p>
+      <ol class="steps">
+        <li>Workers で新しい Worker を作り、下のコードを貼り付けてデプロイします。</li>
+        <li>KV 名前空間を作成し、Worker の設定でバインディング名 <code class="inline">SPLIT_KV</code> として紐付けます。</li>
+        <li>Worker のシークレットに <code class="inline">ACCESS_KEY</code> を登録し、合言葉を設定します。</li>
+        <li>Worker の URL・ルームID・合言葉を上の欄に入力し、「サーバーへ保存する」を押します。</li>
+      </ol>
+      <label class="field"><span>Worker サンプルコード</span>
+        <textarea class="code" id="workerCode" readonly spellcheck="false" aria-label="Cloudflare Worker サンプルコード"></textarea>
+      </label>
+      <button class="btn block" id="copyWorkerBtn">Workerコードをコピーする</button>
+    </section>
+
+    <section class="card">
+      <h2>データのリセット</h2>
+      <p class="sub">グループ名・メンバー・支出をすべて削除して、空の状態に戻します。同期設定は残ります（サーバー側のデータは削除されません）。</p>
+      <button class="btn danger block" id="resetBtn">すべてのデータをリセットする</button>
+    </section>
+  </div>
+</div>
+
+<div id="toast" role="status"></div>
+
+<div class="modal-back" id="modalBack">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <h3 id="modalTitle">確認</h3>
+    <p id="modalText"></p>
+    <div class="btn-row">
+      <button class="btn" id="modalCancel">キャンセル</button>
+      <button class="btn danger" id="modalOk">実行する</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  var STATE_KEY = "split-bill-state-v1";
+  var SETTINGS_KEY = "split-bill-settings-v1";
+
+  /* ---------------- state ---------------- */
+  function emptyState(){ return { groupName:"", members:[], expenses:[], updatedAt:null }; }
+  function loadJSON(key, fallback){
+    try{
+      var raw = localStorage.getItem(key);
+      if(!raw) return fallback;
+      return JSON.parse(raw);
+    }catch(e){ return fallback; }
+  }
+  function saveJSON(key, value){
+    try{ localStorage.setItem(key, JSON.stringify(value)); }catch(e){ /* storage unavailable */ }
+  }
+
+  function sanitizeState(raw){
+    var s = emptyState();
+    if(!raw || typeof raw !== "object") return s;
+    if(typeof raw.groupName === "string") s.groupName = raw.groupName.slice(0,60);
+    if(Array.isArray(raw.members)){
+      raw.members.forEach(function(m){
+        if(m && typeof m.id === "string" && typeof m.name === "string" && m.name.trim()){
+          s.members.push({ id:m.id, name:m.name.trim().slice(0,30) });
+        }
+      });
+    }
+    var ids = {};
+    s.members.forEach(function(m){ ids[m.id] = true; });
+    if(Array.isArray(raw.expenses)){
+      raw.expenses.forEach(function(e){
+        if(!e || typeof e !== "object") return;
+        var amount = Math.round(Number(e.amount));
+        if(!isFinite(amount) || amount <= 0) return;
+        if(typeof e.payerId !== "string" || !ids[e.payerId]) return;
+        var parts = Array.isArray(e.participantIds)
+          ? e.participantIds.filter(function(id){ return ids[id]; }) : [];
+        if(parts.length === 0) return;
+        s.expenses.push({
+          id: typeof e.id === "string" ? e.id : uid(),
+          title: (typeof e.title === "string" && e.title.trim()) ? e.title.trim().slice(0,80) : "支出",
+          amount: amount,
+          payerId: e.payerId,
+          participantIds: parts,
+          date: (typeof e.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(e.date)) ? e.date : todayStr(),
+          createdAt: Number(e.createdAt) || Date.now()
+        });
+      });
+    }
+    if(typeof raw.updatedAt === "string") s.updatedAt = raw.updatedAt;
+    return s;
+  }
+
+  var state = sanitizeState(loadJSON(STATE_KEY, null));
+  var settings = loadJSON(SETTINGS_KEY, null) || {};
+  settings = {
+    workerUrl: typeof settings.workerUrl === "string" ? settings.workerUrl : "",
+    roomId:    typeof settings.roomId === "string" ? settings.roomId : "",
+    key:       typeof settings.key === "string" ? settings.key : "",
+    lastSyncAt: typeof settings.lastSyncAt === "string" ? settings.lastSyncAt : ""
+  };
+
+  var editingExpenseId = null;
+  var formParticipantSelection = null; // null = 全員（新規入力時の初期状態）
+
+  /* ---------------- helpers ---------------- */
+  function $(id){ return document.getElementById(id); }
+  function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,9); }
+  function yen(n){ return "¥" + Math.round(n).toLocaleString("ja-JP"); }
+  function esc(s){
+    return String(s).replace(/[&<>"']/g, function(c){
+      return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];
+    });
+  }
+  function todayStr(){
+    var d = new Date();
+    var m = String(d.getMonth()+1).padStart(2,"0");
+    var day = String(d.getDate()).padStart(2,"0");
+    return d.getFullYear() + "-" + m + "-" + day;
+  }
+  function formatDate(str){
+    var p = str.split("-");
+    if(p.length !== 3) return str;
+    var d = new Date(Number(p[0]), Number(p[1])-1, Number(p[2]));
+    var wk = ["日","月","火","水","木","金","土"][d.getDay()];
+    return Number(p[1]) + "/" + Number(p[2]) + "（" + wk + "）";
+  }
+  function memberById(id){
+    for(var i=0;i<state.members.length;i++) if(state.members[i].id === id) return state.members[i];
+    return null;
+  }
+  function memberName(id){ var m = memberById(id); return m ? m.name : "（削除済み）"; }
+
+  var toastTimer = null;
+  function toast(msg){
+    var t = $("toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function(){ t.classList.remove("show"); }, 2600);
+  }
+
+  var modalCallback = null;
+  function confirmModal(title, text, okLabel, cb){
+    $("modalTitle").textContent = title;
+    $("modalText").textContent = text;
+    $("modalOk").textContent = okLabel || "実行する";
+    modalCallback = cb;
+    $("modalBack").classList.add("show");
+  }
+  $("modalCancel").addEventListener("click", function(){
+    $("modalBack").classList.remove("show"); modalCallback = null;
+  });
+  $("modalBack").addEventListener("click", function(e){
+    if(e.target === $("modalBack")){ $("modalBack").classList.remove("show"); modalCallback = null; }
+  });
+  $("modalOk").addEventListener("click", function(){
+    $("modalBack").classList.remove("show");
+    var cb = modalCallback; modalCallback = null;
+    if(cb) cb();
+  });
+
+  function persist(){
+    state.updatedAt = new Date().toISOString();
+    saveJSON(STATE_KEY, state);
+  }
+  function persistSettings(){ saveJSON(SETTINGS_KEY, settings); }
+
+  function copyText(text, doneMsg){
+    function fallback(){
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = false;
+      try{ ok = document.execCommand("copy"); }catch(e){}
+      document.body.removeChild(ta);
+      toast(ok ? doneMsg : "コピーできませんでした。長押しで選択してコピーしてください。");
+    }
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).then(function(){ toast(doneMsg); }, fallback);
+    }else{
+      fallback();
+    }
+  }
+
+  /* ---------------- settlement math ---------------- */
+  function computeSettlement(){
+    var paid = {}, share = {};
+    state.members.forEach(function(m){ paid[m.id] = 0; share[m.id] = 0; });
+    var total = 0;
+    state.expenses.forEach(function(e){
+      total += e.amount;
+      if(paid[e.payerId] !== undefined) paid[e.payerId] += e.amount;
+      var parts = e.participantIds.filter(function(id){ return share[id] !== undefined; });
+      if(parts.length === 0) return;
+      var base = Math.floor(e.amount / parts.length);
+      var remainder = e.amount - base * parts.length; // 0 .. parts.length-1 円
+      parts.forEach(function(id, idx){
+        share[id] += base + (idx < remainder ? 1 : 0);
+      });
+    });
+    var balances = state.members.map(function(m){
+      return { id:m.id, name:m.name, paid:paid[m.id], share:share[m.id], balance:paid[m.id]-share[m.id] };
+    });
+    // greedy matching: biggest debtor -> biggest creditor (at most n-1 transfers)
+    var debtors = balances.filter(function(b){ return b.balance < 0; })
+      .map(function(b){ return { id:b.id, name:b.name, rest:-b.balance }; })
+      .sort(function(a,b){ return b.rest - a.rest; });
+    var creditors = balances.filter(function(b){ return b.balance > 0; })
+      .map(function(b){ return { id:b.id, name:b.name, rest:b.balance }; })
+      .sort(function(a,b){ return b.rest - a.rest; });
+    var transfers = [];
+    var i = 0, j = 0;
+    while(i < debtors.length && j < creditors.length){
+      var amt = Math.min(debtors[i].rest, creditors[j].rest);
+      if(amt > 0){
+        transfers.push({ fromId:debtors[i].id, fromName:debtors[i].name,
+                         toId:creditors[j].id, toName:creditors[j].name, amount:amt });
+      }
+      debtors[i].rest -= amt;
+      creditors[j].rest -= amt;
+      if(debtors[i].rest === 0) i++;
+      if(creditors[j].rest === 0) j++;
+    }
+    return { total:total, balances:balances, transfers:transfers };
+  }
+
+  /* ---------------- rendering ---------------- */
+  function render(){
+    var result = computeSettlement();
+
+    // header
+    if(document.activeElement !== $("groupName")) $("groupName").value = state.groupName;
+    $("statTotal").textContent = yen(result.total);
+    $("statMembers").innerHTML = state.members.length + "<small> 人</small>";
+    $("statExpenses").innerHTML = state.expenses.length + "<small> 件</small>";
+    $("statTransfers").innerHTML = result.transfers.length + "<small> 件</small>";
+    var badge = $("settleBadge");
+    badge.hidden = result.transfers.length === 0;
+    badge.textContent = result.transfers.length;
+    renderSyncDot();
+    renderMembers();
+    renderExpenseFormOptions();
+    renderExpenseList(result);
+    renderSettlement(result);
+    renderSettings();
+  }
+
+  function renderSyncDot(){
+    var configured = !!(settings.workerUrl.trim() && settings.roomId.trim() && settings.key);
+    $("syncDot").classList.toggle("on", configured);
+    $("syncDotText").textContent = configured ? "同期設定あり" : "ローカル保存";
+  }
+
+  function renderMembers(){
+    var box = $("memberChips");
+    box.innerHTML = state.members.map(function(m){
+      return '<span class="chip">' + esc(m.name) +
+        '<button type="button" data-remove-member="' + esc(m.id) + '" aria-label="' + esc(m.name) + 'を削除">×</button></span>';
+    }).join("");
+    $("memberEmpty").hidden = state.members.length > 0;
+    box.querySelectorAll("[data-remove-member]").forEach(function(btn){
+      btn.addEventListener("click", function(){ removeMember(btn.getAttribute("data-remove-member")); });
+    });
+  }
+
+  function renderExpenseFormOptions(){
+    var payerSel = $("expPayer");
+    var prevPayer = payerSel.value;
+    payerSel.innerHTML = state.members.map(function(m){
+      return '<option value="' + esc(m.id) + '">' + esc(m.name) + '</option>';
+    }).join("");
+    if(memberById(prevPayer)) payerSel.value = prevPayer;
+
+    var box = $("expParticipants");
+    if(state.members.length === 0){
+      box.innerHTML = '<span style="color:var(--muted);font-size:14px">先にメンバーを追加してください。</span>';
+      return;
+    }
+    box.innerHTML = state.members.map(function(m){
+      var checked = (formParticipantSelection === null || formParticipantSelection.indexOf(m.id) >= 0)
+        ? " checked" : "";
+      return '<label class="p-chip"><input type="checkbox" value="' + esc(m.id) + '"' + checked + '>' +
+        esc(m.name) + '</label>';
+    }).join("");
+    box.querySelectorAll('input[type="checkbox"]').forEach(function(cb){
+      cb.addEventListener("change", function(){
+        formParticipantSelection = selectedParticipantIds();
+      });
+    });
+  }
+
+  function selectedParticipantIds(){
+    var ids = [];
+    $("expParticipants").querySelectorAll('input[type="checkbox"]:checked').forEach(function(cb){
+      ids.push(cb.value);
+    });
+    return ids;
+  }
+
+  function renderExpenseList(result){
+    var list = $("expenseList");
+    var sorted = state.expenses.slice().sort(function(a,b){
+      if(a.date !== b.date) return a.date < b.date ? 1 : -1;
+      return b.createdAt - a.createdAt;
+    });
+    list.innerHTML = sorted.map(function(e){
+      var parts = e.participantIds.map(memberName).join("、");
+      var per = e.participantIds.length ? Math.round(e.amount / e.participantIds.length) : 0;
+      return '<div class="expense">' +
+        '<div class="expense-head"><span class="expense-title">' + esc(e.title) + '</span>' +
+        '<span class="expense-amount">' + yen(e.amount) + '</span></div>' +
+        '<div class="expense-meta">' + formatDate(e.date) + '　<span class="payer">' +
+          esc(memberName(e.payerId)) + ' が支払い</span><br>' +
+          '対象：' + esc(parts) + '（' + e.participantIds.length + '人・1人あたり約 ' + yen(per) + '）</div>' +
+        '<div class="expense-actions">' +
+          '<button type="button" class="btn small" data-edit-expense="' + esc(e.id) + '">編集</button>' +
+          '<button type="button" class="btn small danger" data-delete-expense="' + esc(e.id) + '">削除</button>' +
+        '</div></div>';
+    }).join("");
+    $("expenseEmpty").hidden = state.expenses.length > 0;
+    $("expenseTotalRow").hidden = state.expenses.length === 0;
+    $("expenseTotal").textContent = yen(result.total);
+    list.querySelectorAll("[data-edit-expense]").forEach(function(btn){
+      btn.addEventListener("click", function(){ startEditExpense(btn.getAttribute("data-edit-expense")); });
+    });
+    list.querySelectorAll("[data-delete-expense]").forEach(function(btn){
+      btn.addEventListener("click", function(){ deleteExpense(btn.getAttribute("data-delete-expense")); });
+    });
+  }
+
+  function renderSettlement(result){
+    var tBox = $("transferList");
+    if(result.transfers.length > 0){
+      tBox.innerHTML = result.transfers.map(function(t){
+        return '<div class="transfer"><span class="who">' + esc(t.fromName) + '</span>' +
+          '<span class="arrow">→</span><span class="who">' + esc(t.toName) + '</span>' +
+          '<span class="amt">' + yen(t.amount) + '</span></div>';
+      }).join("");
+      $("transferEmpty").hidden = true;
+    }else{
+      tBox.innerHTML = "";
+      if(state.expenses.length > 0 && state.members.length > 0){
+        tBox.innerHTML = '<div class="settled">精算は完了しています。送金は不要です。</div>';
+        $("transferEmpty").hidden = true;
+      }else{
+        $("transferEmpty").hidden = false;
+      }
+    }
+    $("copyResultBtn").disabled = state.expenses.length === 0;
+
+    var bBox = $("balanceList");
+    $("balanceEmpty").hidden = state.members.length > 0;
+    var maxAbs = 0;
+    result.balances.forEach(function(b){ maxAbs = Math.max(maxAbs, Math.abs(b.balance)); });
+    bBox.innerHTML = result.balances.map(function(b){
+      var cls = b.balance > 0 ? "pos" : (b.balance < 0 ? "neg" : "zero");
+      var sign = b.balance > 0 ? "+" : (b.balance < 0 ? "−" : "");
+      var label = b.balance > 0 ? "受け取る" : (b.balance < 0 ? "支払う" : "精算済み");
+      var width = maxAbs ? Math.round(Math.abs(b.balance) / maxAbs * 100) : 0;
+      return '<div class="balance">' +
+        '<div class="balance-head"><span class="balance-name">' + esc(b.name) + '</span>' +
+        '<span class="balance-num ' + cls + '">' + sign + yen(Math.abs(b.balance)) +
+        ' <small style="font-size:12px">' + label + '</small></span></div>' +
+        '<div class="balance-detail">払った額 ' + yen(b.paid) + ' − 負担額 ' + yen(b.share) + '</div>' +
+        '<div class="bar-track"><div class="bar' + (b.balance < 0 ? " neg" : "") +
+        '" style="width:' + width + '%"></div></div></div>';
+    }).join("");
+  }
+
+  function renderSettings(){
+    if(document.activeElement !== $("setWorkerUrl")) $("setWorkerUrl").value = settings.workerUrl;
+    if(document.activeElement !== $("setRoomId")) $("setRoomId").value = settings.roomId;
+    if(document.activeElement !== $("setKey")) $("setKey").value = settings.key;
+    $("lastSync").textContent = settings.lastSyncAt
+      ? "最終同期：" + new Date(settings.lastSyncAt).toLocaleString("ja-JP")
+      : "最終同期：まだ同期していません";
+  }
+
+  /* ---------------- members ---------------- */
+  $("memberForm").addEventListener("submit", function(e){
+    e.preventDefault();
+    var name = $("memberName").value.trim();
+    if(!name){ toast("名前を入力してください"); return; }
+    var dup = state.members.some(function(m){ return m.name === name; });
+    if(dup){ toast("同じ名前のメンバーが既にいます"); return; }
+    state.members.push({ id: uid(), name: name });
+    $("memberName").value = "";
+    persist(); render();
+    $("memberName").focus();
+  });
+
+  function removeMember(id){
+    var used = state.expenses.some(function(e){
+      return e.payerId === id || e.participantIds.indexOf(id) >= 0;
+    });
+    if(used){
+      toast(memberName(id) + " さんは支出に使われているため削除できません。先に該当の支出を編集・削除してください。");
+      return;
+    }
+    state.members = state.members.filter(function(m){ return m.id !== id; });
+    if(formParticipantSelection){
+      formParticipantSelection = formParticipantSelection.filter(function(x){ return x !== id; });
+    }
+    persist(); render();
+  }
+
+  $("groupName").addEventListener("input", function(){
+    state.groupName = $("groupName").value.slice(0,60);
+    persist();
+  });
+
+  /* ---------------- expenses ---------------- */
+  function showExpenseError(msg){
+    var el = $("expenseError");
+    el.textContent = msg || "";
+    el.classList.toggle("show", !!msg);
+  }
+
+  function resetExpenseForm(){
+    editingExpenseId = null;
+    formParticipantSelection = null;
+    $("expTitle").value = "";
+    $("expAmount").value = "";
+    $("expDate").value = todayStr();
+    $("expenseFormTitle").textContent = "支出を追加";
+    $("expenseSubmitBtn").textContent = "支出を追加する";
+    $("cancelEditBtn").hidden = true;
+    showExpenseError("");
+  }
+
+  $("expenseForm").addEventListener("submit", function(e){
+    e.preventDefault();
+    showExpenseError("");
+    if(state.members.length === 0){
+      showExpenseError("先にメンバーを追加してください。");
+      return;
+    }
+    var title = $("expTitle").value.trim();
+    var amount = Math.round(Number(String($("expAmount").value).replace(/[^0-9.]/g,"")));
+    var payerId = $("expPayer").value;
+    var participants = selectedParticipantIds();
+    var date = $("expDate").value || todayStr();
+
+    if(!title){ showExpenseError("内容を入力してください。"); $("expTitle").focus(); return; }
+    if(!isFinite(amount) || amount <= 0){ showExpenseError("金額を1円以上で入力してください。"); $("expAmount").focus(); return; }
+    if(!memberById(payerId)){ showExpenseError("支払った人を選んでください。"); return; }
+    if(participants.length === 0){ showExpenseError("割り勘の対象メンバーを1人以上選んでください。"); return; }
+
+    if(editingExpenseId){
+      var target = null;
+      state.expenses.forEach(function(x){ if(x.id === editingExpenseId) target = x; });
+      if(target){
+        target.title = title; target.amount = amount; target.payerId = payerId;
+        target.participantIds = participants; target.date = date;
+      }
+      toast("支出を更新しました");
+    }else{
+      state.expenses.push({
+        id: uid(), title: title, amount: amount, payerId: payerId,
+        participantIds: participants, date: date, createdAt: Date.now()
+      });
+      toast("支出を追加しました");
+    }
+    persist();
+    resetExpenseForm();
+    render();
+  });
+
+  function startEditExpense(id){
+    var target = null;
+    state.expenses.forEach(function(x){ if(x.id === id) target = x; });
+    if(!target) return;
+    editingExpenseId = id;
+    formParticipantSelection = target.participantIds.slice();
+    $("expTitle").value = target.title;
+    $("expAmount").value = target.amount;
+    $("expDate").value = target.date;
+    $("expenseFormTitle").textContent = "支出を編集";
+    $("expenseSubmitBtn").textContent = "この内容で更新する";
+    $("cancelEditBtn").hidden = false;
+    showExpenseError("");
+    renderExpenseFormOptions();
+    $("expPayer").value = target.payerId;
+    $("expenseFormCard").scrollIntoView({ behavior:"smooth", block:"start" });
+  }
+
+  $("cancelEditBtn").addEventListener("click", function(){
+    resetExpenseForm(); render();
+  });
+
+  function deleteExpense(id){
+    var target = null;
+    state.expenses.forEach(function(x){ if(x.id === id) target = x; });
+    if(!target) return;
+    confirmModal("支出を削除しますか？",
+      "「" + target.title + "」（" + yen(target.amount) + "）を削除します。この操作は取り消せません。",
+      "削除する",
+      function(){
+        state.expenses = state.expenses.filter(function(x){ return x.id !== id; });
+        if(editingExpenseId === id) resetExpenseForm();
+        persist(); render();
+        toast("支出を削除しました");
+      });
+  }
+
+  $("selectAllBtn").addEventListener("click", function(){
+    formParticipantSelection = null; renderExpenseFormOptions();
+  });
+  $("selectNoneBtn").addEventListener("click", function(){
+    formParticipantSelection = []; renderExpenseFormOptions();
+  });
+
+  /* ---------------- copy settlement ---------------- */
+  $("copyResultBtn").addEventListener("click", function(){
+    var result = computeSettlement();
+    var lines = [];
+    lines.push("【" + (state.groupName.trim() || "割り勘") + "】精算結果");
+    lines.push("合計：" + yen(result.total) + "（支出 " + state.expenses.length + "件）");
+    lines.push("");
+    if(result.transfers.length === 0){
+      lines.push("精算は完了しています。送金は不要です。");
+    }else{
+      lines.push("■ 送金のお願い");
+      result.transfers.forEach(function(t){
+        lines.push("・" + t.fromName + " → " + t.toName + "　" + yen(t.amount));
+      });
+    }
+    lines.push("");
+    lines.push("■ 各自の収支（払った額 − 負担額）");
+    result.balances.forEach(function(b){
+      var sign = b.balance > 0 ? "+" : (b.balance < 0 ? "−" : "±");
+      lines.push("・" + b.name + "：" + sign + yen(Math.abs(b.balance)) +
+        "（払った額 " + yen(b.paid) + " / 負担額 " + yen(b.share) + "）");
+    });
+    copyText(lines.join("\n"), "精算結果をコピーしました");
+  });
+
+  /* ---------------- tabs ---------------- */
+  document.querySelectorAll(".tab-btn").forEach(function(btn){
+    btn.addEventListener("click", function(){
+      var tab = btn.getAttribute("data-tab");
+      document.querySelectorAll(".tab-btn").forEach(function(b){
+        b.setAttribute("aria-selected", b === btn ? "true" : "false");
+      });
+      ["record","settle","settings"].forEach(function(name){
+        $("tab-" + name).hidden = name !== tab;
+      });
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  });
+
+  /* ---------------- sync ---------------- */
+  function readSettingsFromInputs(){
+    settings.workerUrl = $("setWorkerUrl").value.trim();
+    settings.roomId = $("setRoomId").value.trim();
+    settings.key = $("setKey").value;
+    persistSettings();
+    renderSyncDot();
+  }
+  ["setWorkerUrl","setRoomId","setKey"].forEach(function(id){
+    $(id).addEventListener("input", readSettingsFromInputs);
+  });
+
+  function syncEndpoint(){
+    readSettingsFromInputs();
+    if(!settings.workerUrl || !settings.roomId || !settings.key) return null;
+    var base = settings.workerUrl.replace(/\/+$/, "");
+    return base + "/room/" + encodeURIComponent(settings.roomId);
+  }
+  function setSyncStatus(kind, msg){
+    var el = $("syncStatus");
+    el.className = "sync-status show " + kind;
+    el.textContent = msg;
+  }
+  function markSynced(){
+    settings.lastSyncAt = new Date().toISOString();
+    persistSettings();
+    renderSettings();
+  }
+  function syncErrorMessage(err, status){
+    if(status === 401) return "合言葉が一致しません（HTTP 401）。Workerの ACCESS_KEY と同じ値か確認してください。";
+    if(status === 404) return "サーバーにこのルームのデータがまだありません（HTTP 404）。先に「サーバーへ保存する」を押してください。";
+    if(status) return "同期に失敗しました（HTTP " + status + "）。Worker URL とルームIDを確認してください。";
+    return "同期に失敗しました。ネットワーク接続、Worker URL、CORS設定を確認してください。" +
+      (err && err.message ? "（" + err.message + "）" : "");
+  }
+  function setSyncButtonsBusy(busy){
+    $("syncLoadBtn").disabled = busy;
+    $("syncSaveBtn").disabled = busy;
+  }
+
+  $("syncSaveBtn").addEventListener("click", function(){
+    var url = syncEndpoint();
+    if(!url){
+      setSyncStatus("err", "Worker URL・ルームID・合言葉をすべて入力してください。未設定の場合はこのブラウザ内だけに保存されます。");
+      return;
+    }
+    setSyncButtonsBusy(true);
+    setSyncStatus("info", "サーバーへ保存しています…");
+    fetch(url, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "X-Key": settings.key },
+      body: JSON.stringify(state)
+    }).then(function(res){
+      if(!res.ok) throw { status: res.status };
+      markSynced();
+      setSyncStatus("ok", "サーバーへ保存しました（ルームID：" + settings.roomId + "）。");
+      toast("同期しました");
+    }).catch(function(err){
+      setSyncStatus("err", syncErrorMessage(err, err && err.status));
+    }).then(function(){ setSyncButtonsBusy(false); });
+  });
+
+  $("syncLoadBtn").addEventListener("click", function(){
+    var url = syncEndpoint();
+    if(!url){
+      setSyncStatus("err", "Worker URL・ルームID・合言葉をすべて入力してください。未設定の場合はこのブラウザ内だけに保存されます。");
+      return;
+    }
+    function doLoad(){
+      setSyncButtonsBusy(true);
+      setSyncStatus("info", "サーバーから読み込んでいます…");
+      fetch(url, {
+        method: "GET",
+        headers: { "X-Key": settings.key }
+      }).then(function(res){
+        if(!res.ok) throw { status: res.status };
+        return res.json();
+      }).then(function(data){
+        state = sanitizeState(data);
+        resetExpenseForm();
+        persist();
+        markSynced();
+        render();
+        setSyncStatus("ok", "サーバーから読み込みました（メンバー " + state.members.length +
+          "人・支出 " + state.expenses.length + "件）。");
+        toast("同期しました");
+      }).catch(function(err){
+        setSyncStatus("err", syncErrorMessage(err, err && err.status));
+      }).then(function(){ setSyncButtonsBusy(false); });
+    }
+    if(state.members.length > 0 || state.expenses.length > 0){
+      confirmModal("サーバーのデータで置き換えますか？",
+        "この端末の現在のデータは、サーバー（ルームID：" + settings.roomId + "）の内容で置き換わります。",
+        "読み込む", doLoad);
+    }else{
+      doLoad();
+    }
+  });
+
+  /* ---------------- worker sample code ---------------- */
+  var workerCode = [
+    "// 割り勘・立替精算 同期Worker",
+    "// KVバインディング名: SPLIT_KV / シークレット: ACCESS_KEY",
+    "// GET  /room/:id  … 保存済みJSONを返す",
+    "// PUT  /room/:id  … 本文のJSONを保存する",
+    "// どちらもヘッダー X-Key: 合言葉 が必要",
+    "",
+    "const CORS_HEADERS = {",
+    "  \"Access-Control-Allow-Origin\": \"*\",",
+    "  \"Access-Control-Allow-Methods\": \"GET, PUT, OPTIONS\",",
+    "  \"Access-Control-Allow-Headers\": \"Content-Type, X-Key\",",
+    "  \"Access-Control-Max-Age\": \"86400\",",
+    "};",
+    "",
+    "function jsonResponse(body, status) {",
+    "  return new Response(JSON.stringify(body), {",
+    "    status: status || 200,",
+    "    headers: { ...CORS_HEADERS, \"Content-Type\": \"application/json; charset=utf-8\" },",
+    "  });",
+    "}",
+    "",
+    "export default {",
+    "  async fetch(request, env) {",
+    "    if (request.method === \"OPTIONS\") {",
+    "      return new Response(null, { status: 204, headers: CORS_HEADERS });",
+    "    }",
+    "",
+    "    const url = new URL(request.url);",
+    "    const match = url.pathname.match(/^\\/room\\/([^/]+)$/);",
+    "    if (!match) {",
+    "      return jsonResponse({ error: \"not found\" }, 404);",
+    "    }",
+    "",
+    "    if (!env.ACCESS_KEY || request.headers.get(\"X-Key\") !== env.ACCESS_KEY) {",
+    "      return jsonResponse({ error: \"unauthorized\" }, 401);",
+    "    }",
+    "",
+    "    const key = \"room:\" + decodeURIComponent(match[1]);",
+    "",
+    "    if (request.method === \"GET\") {",
+    "      const value = await env.SPLIT_KV.get(key);",
+    "      if (value === null) {",
+    "        return jsonResponse({ error: \"room not found\" }, 404);",
+    "      }",
+    "      return new Response(value, {",
+    "        headers: { ...CORS_HEADERS, \"Content-Type\": \"application/json; charset=utf-8\" },",
+    "      });",
+    "    }",
+    "",
+    "    if (request.method === \"PUT\") {",
+    "      const body = await request.text();",
+    "      try {",
+    "        JSON.parse(body);",
+    "      } catch (e) {",
+    "        return jsonResponse({ error: \"invalid json\" }, 400);",
+    "      }",
+    "      await env.SPLIT_KV.put(key, body);",
+    "      return jsonResponse({ ok: true });",
+    "    }",
+    "",
+    "    return jsonResponse({ error: \"method not allowed\" }, 405);",
+    "  },",
+    "};",
+    ""
+  ].join("\n");
+  $("workerCode").value = workerCode;
+  $("copyWorkerBtn").addEventListener("click", function(){
+    copyText(workerCode, "Workerコードをコピーしました");
+  });
+
+  /* ---------------- reset ---------------- */
+  $("resetBtn").addEventListener("click", function(){
+    confirmModal("すべてのデータをリセットしますか？",
+      "グループ名・メンバー・支出がすべて削除されます。この操作は取り消せません。同期設定は残り、サーバー側のデータは削除されません。",
+      "リセットする",
+      function(){
+        state = emptyState();
+        resetExpenseForm();
+        persist();
+        render();
+        toast("リセットしました");
+      });
+  });
+
+  /* ---------------- init ---------------- */
+  $("expDate").value = todayStr();
+  render();
+})();
+</script>
+</body>
+</html>
