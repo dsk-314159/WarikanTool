@@ -114,6 +114,11 @@
   }
   .sync-dot i{width:8px;height:8px;border-radius:50%;background:#98a5b3;display:inline-block;flex:none}
   .sync-dot.on i{background:#30d158;box-shadow:0 0 8px rgba(48,209,88,.8)}
+  .sync-dot.busy i{background:#ff9f0a;box-shadow:0 0 8px rgba(255,159,10,.8);animation:syncPulse 1s ease-in-out infinite}
+  .sync-dot.err{color:var(--danger)}
+  .sync-dot.err i{background:#ff453a;box-shadow:0 0 8px rgba(255,69,58,.8)}
+  @keyframes syncPulse{0%,100%{opacity:1}50%{opacity:.35}}
+  input.share-url{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;min-height:46px}
   header.top input.group-name{
     width:100%;margin-top:12px;background:transparent;border:none;outline:none;border-radius:0;min-height:0;
     color:var(--ink);font-size:clamp(27px,6.4vw,38px);font-weight:800;line-height:1.22;letter-spacing:-.01em;
@@ -446,7 +451,7 @@
   <div id="tab-settings" hidden>
     <section class="card">
       <h2>同期（任意）</h2>
-      <p class="sub">Cloudflare Worker + KV を使うと、スマホとPCなど複数端末で同じデータを共有できます。未設定の場合はこのブラウザ内だけに保存されます。</p>
+      <p class="sub">Cloudflare Worker + KV を使うと、スマホとPCなど複数端末で同じデータを共有できます。共有URLを開いた人は設定なしで同期でき、編集は自動でサーバーへ保存されます。未設定の場合はこのブラウザ内だけに保存されます。</p>
       <label class="field"><span>中継Worker URL</span>
         <input type="url" id="setWorkerUrl" placeholder="https://xxxx.yourname.workers.dev" autocomplete="off" autocapitalize="off" spellcheck="false">
       </label>
@@ -458,11 +463,16 @@
           <input type="password" id="setKey" placeholder="Workerの ACCESS_KEY と同じ値" autocomplete="off">
         </label>
       </div>
-      <p class="note" style="margin-top:0">設定はこのブラウザに保存されます。同じルームIDと合言葉を入れた端末同士で共有できます。</p>
+      <p class="note" style="margin-top:0">設定はこのブラウザに保存されます。同期が有効な間は、メンバー・支出・グループ名の変更が自動でサーバーへ保存されます（状態は画面上部に表示）。設定を変更した場合は、一度「読み込む」か「保存する」を押すと自動同期が有効になります。</p>
       <div class="btn-row">
         <button class="btn" id="syncLoadBtn">サーバーから読み込む</button>
         <button class="btn primary" id="syncSaveBtn">サーバーへ保存する</button>
       </div>
+      <button class="btn primary block" id="shareUrlBtn" style="margin-top:10px">共有URLをコピー</button>
+      <p class="note">共有URLを開いた人は、設定を入力しなくても同じルームに同期できます。URLには合言葉が含まれるため、信頼できる相手にだけ送ってください。</p>
+      <label class="field" id="shareUrlWrap" hidden style="margin-top:12px"><span>共有URL（コピーできない場合は長押しで選択）</span>
+        <input type="text" class="share-url" id="shareUrlText" readonly aria-label="共有URL">
+      </label>
       <div class="sync-status" id="syncStatus" role="status"></div>
       <div class="last-sync" id="lastSync">最終同期：まだ同期していません</div>
     </section>
@@ -474,7 +484,8 @@
         <li>Workers で新しい Worker を作り、下のコードを貼り付けてデプロイします。</li>
         <li>KV 名前空間を作成し、Worker の設定でバインディング名 <code class="inline">SPLIT_KV</code> として紐付けます。</li>
         <li>Worker のシークレットに <code class="inline">ACCESS_KEY</code> を登録し、合言葉を設定します。</li>
-        <li>Worker の URL・ルームID・合言葉を上の欄に入力し、「サーバーへ保存する」を押します。</li>
+        <li>Worker の URL・ルームID・合言葉を上の欄に入力し、「サーバーへ保存する」を押します。以降は自動で同期されます。</li>
+        <li>他の人と共有する場合は「共有URLをコピー」して送ります。相手はURLを開くだけで同期できます。</li>
       </ol>
       <label class="field"><span>Worker サンプルコード</span>
         <textarea class="code" id="workerCode" readonly spellcheck="false" aria-label="Cloudflare Worker サンプルコード"></textarea>
@@ -484,7 +495,7 @@
 
     <section class="card">
       <h2>データのリセット</h2>
-      <p class="sub">グループ名・メンバー・支出をすべて削除して、空の状態に戻します。同期設定は残ります（サーバー側のデータは削除されません）。</p>
+      <p class="sub">グループ名・メンバー・支出をすべて削除して、空の状態に戻します。同期設定は残り、サーバー側のデータは削除されません（同期設定がある場合、再読み込みするとサーバーのデータが戻ります）。</p>
       <button class="btn danger block" id="resetBtn">すべてのデータをリセットする</button>
     </section>
   </div>
@@ -572,6 +583,42 @@
   var editingExpenseId = null;
   var formParticipantSelection = null; // null = 全員（新規入力時の初期状態）
 
+  /* ---------------- sync state / shared URL ---------------- */
+  function isSyncConfigured(){
+    return !!(settings.workerUrl.trim() && settings.roomId.trim() && settings.key);
+  }
+  var hadSavedSyncConfig = isSyncConfigured();
+
+  // 共有URL (?worker=...&room=...&key=...) が付いていたら設定に自動反映して保存する
+  var sharedUrlApplied = false;
+  var sharedUrlIncomplete = false;
+  try{
+    var params = new URLSearchParams(window.location.search);
+    var pWorker = params.get("worker");
+    var pRoom = params.get("room");
+    var pKey = params.get("key");
+    if(pWorker || pRoom || pKey){
+      if(pWorker) settings.workerUrl = pWorker.trim();
+      if(pRoom) settings.roomId = pRoom.trim();
+      if(pKey) settings.key = pKey;
+      saveJSON(SETTINGS_KEY, settings);
+      sharedUrlApplied = isSyncConfigured();
+      sharedUrlIncomplete = !sharedUrlApplied;
+    }
+  }catch(e){ /* URLパラメータが読めない環境では従来通り */ }
+
+  var syncActive = false;        // 自動同期が有効か（共有URL・保存済み設定・手動同期で有効化）
+  var activeConfigKey = "";      // 自動同期を有効化した時点の設定
+  var syncInFlight = null;       // "load" | "save" | null
+  var syncSaveTimer = null;
+  var syncSaveQueued = false;
+  var syncDirty = false;         // サーバーへ未保存の変更があるか
+  var dataVersion = 0;           // ローカル編集の世代（読み込み中の編集検知用）
+  var lastLoadStartedAt = 0;
+  var syncUi = isSyncConfigured()
+    ? { kind:"on", text:"同期設定あり" }
+    : { kind:"local", text:"ローカル保存" };
+
   /* ---------------- helpers ---------------- */
   function $(id){ return document.getElementById(id); }
   function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,9); }
@@ -629,9 +676,17 @@
     if(cb) cb();
   });
 
-  function persist(){
-    state.updatedAt = new Date().toISOString();
+  // opts.skipSync: サーバーから読み込んだ内容やリセットなど、自動保存しない保存
+  // opts.keepTimestamp: updatedAt を更新しない（サーバーの値をそのまま保持）
+  function persist(opts){
+    opts = opts || {};
+    if(!opts.keepTimestamp) state.updatedAt = new Date().toISOString();
     saveJSON(STATE_KEY, state);
+    if(!opts.skipSync){
+      dataVersion++;
+      syncDirty = true;
+      scheduleAutoSave();
+    }
   }
   function persistSettings(){ saveJSON(SETTINGS_KEY, settings); }
 
@@ -718,9 +773,15 @@
   }
 
   function renderSyncDot(){
-    var configured = !!(settings.workerUrl.trim() && settings.roomId.trim() && settings.key);
-    $("syncDot").classList.toggle("on", configured);
-    $("syncDotText").textContent = configured ? "同期設定あり" : "ローカル保存";
+    var dot = $("syncDot");
+    dot.classList.toggle("on", syncUi.kind === "on" || syncUi.kind === "saved");
+    dot.classList.toggle("busy", syncUi.kind === "busy");
+    dot.classList.toggle("err", syncUi.kind === "error");
+    $("syncDotText").textContent = syncUi.text;
+  }
+  function setSyncUi(kind, text){
+    syncUi = { kind:kind, text:text };
+    renderSyncDot();
   }
 
   function renderMembers(){
@@ -1022,22 +1083,44 @@
   });
 
   /* ---------------- sync ---------------- */
+  function configKey(){
+    return settings.workerUrl.trim().replace(/\/+$/, "") + "\n" +
+      settings.roomId.trim() + "\n" + settings.key;
+  }
+  function activateSync(){
+    syncActive = true;
+    activeConfigKey = configKey();
+  }
   function readSettingsFromInputs(){
     settings.workerUrl = $("setWorkerUrl").value.trim();
     settings.roomId = $("setRoomId").value.trim();
     settings.key = $("setKey").value;
     persistSettings();
-    renderSyncDot();
+    if(activeConfigKey && configKey() !== activeConfigKey){
+      // 設定が変わったら、意図しない上書きを避けるため自動同期を止める
+      if(syncActive || syncUi.kind !== "local"){
+        syncActive = false;
+        clearTimeout(syncSaveTimer);
+        setSyncUi("local", "同期オフ");
+        setSyncStatus("info", "同期設定を変更しました。「サーバーから読み込む」か「サーバーへ保存する」を押すと、この設定で自動同期が有効になります。");
+      }
+    }else if(activeConfigKey && configKey() === activeConfigKey && !syncActive){
+      syncActive = true;
+      setSyncUi(syncDirty ? "busy" : "saved", syncDirty ? "保存待ち…" : "同期済み");
+      if(syncDirty) scheduleAutoSave();
+    }else if(!syncActive){
+      setSyncUi(isSyncConfigured() ? "on" : "local",
+        isSyncConfigured() ? "同期設定あり" : "ローカル保存");
+    }
   }
   ["setWorkerUrl","setRoomId","setKey"].forEach(function(id){
     $(id).addEventListener("input", readSettingsFromInputs);
   });
 
   function syncEndpoint(){
-    readSettingsFromInputs();
-    if(!settings.workerUrl || !settings.roomId || !settings.key) return null;
-    var base = settings.workerUrl.replace(/\/+$/, "");
-    return base + "/room/" + encodeURIComponent(settings.roomId);
+    if(!isSyncConfigured()) return null;
+    var base = settings.workerUrl.trim().replace(/\/+$/, "");
+    return base + "/room/" + encodeURIComponent(settings.roomId.trim());
   }
   function setSyncStatus(kind, msg){
     var el = $("syncStatus");
@@ -1061,64 +1144,216 @@
     $("syncSaveBtn").disabled = busy;
   }
 
-  $("syncSaveBtn").addEventListener("click", function(){
+  function scheduleAutoSave(immediate){
+    if(!syncActive || !isSyncConfigured()) return;
+    setSyncUi("busy", "保存待ち…");
+    clearTimeout(syncSaveTimer);
+    syncSaveTimer = setTimeout(function(){ performSave(); }, immediate ? 50 : 900);
+  }
+
+  function performSave(opts){
+    opts = opts || {};
     var url = syncEndpoint();
-    if(!url){
-      setSyncStatus("err", "Worker URL・ルームID・合言葉をすべて入力してください。未設定の場合はこのブラウザ内だけに保存されます。");
-      return;
-    }
+    if(!url) return Promise.resolve(false);
+    if(syncInFlight){ syncSaveQueued = true; return Promise.resolve(false); }
+    clearTimeout(syncSaveTimer);
+    syncInFlight = "save";
+    var versionAtStart = dataVersion;
+    var configAtStart = configKey();
+    var roomAtStart = settings.roomId.trim();
     setSyncButtonsBusy(true);
-    setSyncStatus("info", "サーバーへ保存しています…");
-    fetch(url, {
+    setSyncUi("busy", "保存中…");
+    if(opts.manual) setSyncStatus("info", "サーバーへ保存しています…");
+    return fetch(url, {
       method: "PUT",
       headers: { "Content-Type": "application/json", "X-Key": settings.key },
       body: JSON.stringify(state)
     }).then(function(res){
       if(!res.ok) throw { status: res.status };
       markSynced();
-      setSyncStatus("ok", "サーバーへ保存しました（ルームID：" + settings.roomId + "）。");
-      toast("同期しました");
+      if(configKey() === configAtStart){
+        if(dataVersion === versionAtStart){
+          syncDirty = false;
+          setSyncUi("saved", "保存済み");
+        }else{
+          setSyncUi("busy", "保存待ち…");
+        }
+      }
+      setSyncStatus("ok", opts.manual
+        ? "サーバーへ保存しました（ルームID：" + roomAtStart + "）。以降の変更は自動で保存されます。"
+        : "自動で保存しました（ルームID：" + roomAtStart + "）。");
+      if(opts.manual) toast("同期しました");
+      return true;
     }).catch(function(err){
-      setSyncStatus("err", syncErrorMessage(err, err && err.status));
-    }).then(function(){ setSyncButtonsBusy(false); });
+      setSyncUi("error", "同期エラー");
+      setSyncStatus("err", syncErrorMessage(err, err && err.status) +
+        " 変更はこの端末に保存されています。次の編集か「サーバーへ保存する」で再試行できます。");
+      return false;
+    }).then(function(result){
+      syncInFlight = null;
+      setSyncButtonsBusy(false);
+      var needsAgain = syncActive && syncDirty && result &&
+        (syncSaveQueued || dataVersion !== versionAtStart);
+      syncSaveQueued = false;
+      if(needsAgain) scheduleAutoSave(true);
+      return result;
+    });
+  }
+
+  function loadFromServer(opts){
+    opts = opts || {};
+    var url = syncEndpoint();
+    if(!url) return Promise.resolve(false);
+    if(syncInFlight) return Promise.resolve(false);
+    clearTimeout(syncSaveTimer);
+    syncInFlight = "load";
+    lastLoadStartedAt = Date.now();
+    var versionAtStart = dataVersion;
+    var configAtStart = configKey();
+    var roomAtStart = settings.roomId.trim();
+    setSyncButtonsBusy(true);
+    setSyncUi("busy", "読み込み中…");
+    if(!opts.background) setSyncStatus("info", "サーバーから読み込んでいます…");
+    return fetch(url, {
+      method: "GET",
+      headers: { "X-Key": settings.key }
+    }).then(function(res){
+      if(!res.ok) throw { status: res.status };
+      return res.json();
+    }).then(function(data){
+      if(configKey() !== configAtStart) return false; // 読み込み中に設定が変わった
+      if(dataVersion !== versionAtStart){
+        // 読み込み中に編集された場合はこの端末の内容を優先して保存する
+        setSyncStatus("info", "読み込み中に編集があったため、この端末の内容を優先して保存します。");
+        scheduleAutoSave(true);
+        return false;
+      }
+      var incoming = sanitizeState(data);
+      if(opts.source === "saved"){
+        // 保存済み設定での起動時：この端末の方が新しければ未同期の編集として保存する
+        var localTime = Date.parse(state.updatedAt || "") || 0;
+        var serverTime = Date.parse(incoming.updatedAt || "") || 0;
+        var hasLocal = state.members.length > 0 || state.expenses.length > 0 || !!state.groupName;
+        if(hasLocal && localTime > serverTime){
+          syncDirty = true;
+          setSyncStatus("info", "この端末のデータの方が新しいため、サーバーへ保存します。");
+          scheduleAutoSave(true);
+          return false;
+        }
+      }
+      var changed = JSON.stringify(incoming) !== JSON.stringify(state);
+      state = incoming;
+      syncDirty = false;
+      syncSaveQueued = false;
+      if(opts.background){
+        var editingGone = editingExpenseId && !state.expenses.some(function(x){
+          return x.id === editingExpenseId;
+        });
+        if(editingGone) resetExpenseForm();
+      }else{
+        resetExpenseForm();
+      }
+      persist({ skipSync:true, keepTimestamp:true });
+      markSynced();
+      render();
+      setSyncUi("saved", "同期済み");
+      if(opts.background){
+        if(changed){
+          setSyncStatus("ok", "最新のデータを読み込みました（メンバー " + state.members.length +
+            "人・支出 " + state.expenses.length + "件）。");
+          toast("最新のデータに更新しました");
+        }
+      }else{
+        setSyncStatus("ok", "サーバーから読み込みました（メンバー " + state.members.length +
+          "人・支出 " + state.expenses.length + "件）。以降の変更は自動で保存されます。");
+        if(opts.toastOnSuccess) toast("同期しました");
+      }
+      return true;
+    }).catch(function(err){
+      var status = err && err.status;
+      if(status === 404 && !opts.manual){
+        setSyncUi("on", "同期オン");
+        setSyncStatus("info", "サーバーにこのルームのデータがまだありません（ルームID：" +
+          roomAtStart + "）。編集すると自動で保存されます。");
+      }else{
+        setSyncUi("error", "同期エラー");
+        setSyncStatus("err", syncErrorMessage(err, status) +
+          (syncDirty ? " 変更はこの端末に保存されています。" : ""));
+      }
+      if(dataVersion !== versionAtStart && syncDirty) scheduleAutoSave(true);
+      return false;
+    }).then(function(result){
+      if(syncInFlight === "load") syncInFlight = null;
+      setSyncButtonsBusy(false);
+      if(syncSaveQueued){
+        syncSaveQueued = false;
+        if(syncActive && syncDirty) scheduleAutoSave(true);
+      }
+      return result;
+    });
+  }
+
+  $("syncSaveBtn").addEventListener("click", function(){
+    readSettingsFromInputs();
+    if(!syncEndpoint()){
+      setSyncStatus("err", "Worker URL・ルームID・合言葉をすべて入力してください。未設定の場合はこのブラウザ内だけに保存されます。");
+      return;
+    }
+    activateSync();
+    performSave({ manual:true });
   });
 
   $("syncLoadBtn").addEventListener("click", function(){
-    var url = syncEndpoint();
-    if(!url){
+    readSettingsFromInputs();
+    if(!syncEndpoint()){
       setSyncStatus("err", "Worker URL・ルームID・合言葉をすべて入力してください。未設定の場合はこのブラウザ内だけに保存されます。");
       return;
     }
     function doLoad(){
-      setSyncButtonsBusy(true);
-      setSyncStatus("info", "サーバーから読み込んでいます…");
-      fetch(url, {
-        method: "GET",
-        headers: { "X-Key": settings.key }
-      }).then(function(res){
-        if(!res.ok) throw { status: res.status };
-        return res.json();
-      }).then(function(data){
-        state = sanitizeState(data);
-        resetExpenseForm();
-        persist();
-        markSynced();
-        render();
-        setSyncStatus("ok", "サーバーから読み込みました（メンバー " + state.members.length +
-          "人・支出 " + state.expenses.length + "件）。");
-        toast("同期しました");
-      }).catch(function(err){
-        setSyncStatus("err", syncErrorMessage(err, err && err.status));
-      }).then(function(){ setSyncButtonsBusy(false); });
+      activateSync();
+      loadFromServer({ manual:true, source:"manual", toastOnSuccess:true });
     }
     if(state.members.length > 0 || state.expenses.length > 0){
       confirmModal("サーバーのデータで置き換えますか？",
-        "この端末の現在のデータは、サーバー（ルームID：" + settings.roomId + "）の内容で置き換わります。",
+        "この端末の現在のデータは、サーバー（ルームID：" + settings.roomId.trim() + "）の内容で置き換わります。以降の変更は自動で保存されます。",
         "読み込む", doLoad);
     }else{
       doLoad();
     }
   });
+
+  /* ---------------- shared URL ---------------- */
+  $("shareUrlBtn").addEventListener("click", function(){
+    readSettingsFromInputs();
+    if(!isSyncConfigured()){
+      setSyncStatus("err", "共有URLを作るには、Worker URL・ルームID・合言葉をすべて入力してください。入力後に「サーバーへ保存する」を押してから共有するのがおすすめです。");
+      toast("同期設定をすべて入力してください");
+      return;
+    }
+    var base = window.location.href.split("#")[0].split("?")[0];
+    var qs = new URLSearchParams();
+    qs.set("worker", settings.workerUrl.trim());
+    qs.set("room", settings.roomId.trim());
+    qs.set("key", settings.key);
+    var shareUrl = base + "?" + qs.toString();
+    $("shareUrlText").value = shareUrl;
+    $("shareUrlWrap").hidden = false;
+    setSyncStatus("ok", "共有URLを作成しました。相手はURLを開くだけで同期できます。URLには合言葉が含まれるため、信頼できる相手にだけ送ってください。");
+    copyText(shareUrl, "共有URLをコピーしました");
+  });
+  $("shareUrlText").addEventListener("click", function(){ this.select(); });
+
+  /* 画面に戻ったとき・オンライン復帰時に最新化する */
+  function maybeRefreshFromServer(){
+    if(!syncActive || !isSyncConfigured() || syncInFlight) return;
+    if(syncDirty){ scheduleAutoSave(true); return; }
+    if(Date.now() - lastLoadStartedAt < 15000) return;
+    loadFromServer({ background:true, source:"background" });
+  }
+  document.addEventListener("visibilitychange", function(){
+    if(document.visibilityState === "visible") maybeRefreshFromServer();
+  });
+  window.addEventListener("online", maybeRefreshFromServer);
 
   /* ---------------- worker sample code ---------------- */
   var workerCode = [
@@ -1199,7 +1434,10 @@
       function(){
         state = emptyState();
         resetExpenseForm();
-        persist();
+        clearTimeout(syncSaveTimer);
+        syncSaveQueued = false;
+        syncDirty = false;
+        persist({ skipSync:true });
         render();
         toast("リセットしました");
       });
@@ -1208,6 +1446,17 @@
   /* ---------------- init ---------------- */
   $("expDate").value = todayStr();
   render();
+  if(sharedUrlIncomplete){
+    setSyncStatus("err", "共有URLのパラメータが不足しています。Worker URL・ルームID・合言葉がそろったURLを開くか、設定画面で入力してください。");
+  }
+  if(isSyncConfigured() && (sharedUrlApplied || hadSavedSyncConfig)){
+    // 共有URLで開いた場合・保存済み設定がある場合は、起動時に自動で読み込む
+    activateSync();
+    loadFromServer({
+      source: sharedUrlApplied ? "param" : "saved",
+      toastOnSuccess: sharedUrlApplied
+    });
+  }
 })();
 </script>
 </body>
