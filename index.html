@@ -1,1462 +1,1595 @@
 <!doctype html>
 <html lang="ja">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="light dark">
-<link rel="icon" href="data:,">
-<title>割り勘・立替精算</title>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="dark" />
+<meta name="theme-color" content="#0b1220" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="ダッシュボード" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<link rel="icon" href="data:," />
+<title>iPadダッシュボード</title>
+<!--
+  iPadダッシュボード HTML版（単一ファイル）
+  GitHub Pages などにこのファイルを置いて Safari で開くだけで動きます。
+  - 天気: Open-Meteo API をブラウザから直接取得（川口市）
+  - SwitchBot: API は CORS 非対応でシークレットも埋め込めないため、
+    設定画面で「中継エンドポイントURL」を登録し、そこから
+    JSON { "temperature": 21.5, "humidity": 45 } を取得して表示します。
+    照明・エアコンの操作は中継の /control へ操作キー（合言葉）付きで POST します。
+    ゴミ収集（川口4丁目・地区2）の今日・明日の品目も表示します。
+    中継の作り方（Cloudflare Workers のサンプル）は設定画面内にあります。
+  - 設定と室温履歴はこの端末のブラウザ内（localStorage）に保存されます。
+-->
 <style>
-  :root{
-    color-scheme:light dark;
-    --ink:#14202e; --muted:#5a6b7d;
-    --accent:#0071e3; --accent2:#00a99a; --accent-ink:#ffffff;
-    --accent-soft:rgba(0,113,227,.13);
-    --amber:#b25e09; --amber-soft:rgba(255,159,10,.16);
-    --danger:#d70015; --danger-soft:rgba(255,59,48,.13);
-    --pos:#1d7a3a;
-    --glass:rgba(255,255,255,.52);
-    --glass-strong:rgba(255,255,255,.72);
-    --glass-soft:rgba(255,255,255,.34);
-    --glass-border:rgba(255,255,255,.72);
-    --glass-line:rgba(20,40,70,.10);
-    --field:rgba(255,255,255,.46);
-    --highlight:inset 0 1px 0 rgba(255,255,255,.85), inset 0 -1px 0 rgba(255,255,255,.25);
-    --shadow:0 12px 40px rgba(31,64,110,.14), 0 2px 10px rgba(31,64,110,.08);
-    --shadow-sm:0 6px 22px rgba(31,64,110,.12);
-    --radius:26px;
+  :root {
+    color-scheme: dark;
+    --bg: #0b1220;
+    --surface: #131c2e;
+    --surface-2: #1a2740;
+    --text: #e8eef7;
+    --dim: #8fa3bf;
+    --border: #24334f;
+    --accent: #f5b04c;
+    --on-accent: #231603;
+    --sky: #6fc3df;
+    --radius: 20px;
   }
-  @media (prefers-color-scheme: dark){
-    :root{
-      --ink:#f2f6fb; --muted:#a9b8c9;
-      --accent:#0a84ff; --accent2:#00c7be; --accent-ink:#ffffff;
-      --accent-soft:rgba(10,132,255,.22);
-      --amber:#ffb340; --amber-soft:rgba(255,159,10,.18);
-      --danger:#ff6961; --danger-soft:rgba(255,69,58,.18);
-      --pos:#30d158;
-      --glass:rgba(28,38,56,.46);
-      --glass-strong:rgba(38,50,72,.62);
-      --glass-soft:rgba(255,255,255,.07);
-      --glass-border:rgba(255,255,255,.20);
-      --glass-line:rgba(255,255,255,.10);
-      --field:rgba(10,16,28,.34);
-      --highlight:inset 0 1px 0 rgba(255,255,255,.28), inset 0 -1px 0 rgba(255,255,255,.05);
-      --shadow:0 16px 44px rgba(0,0,0,.42), 0 2px 12px rgba(0,0,0,.30);
-      --shadow-sm:0 8px 26px rgba(0,0,0,.36);
-    }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
   }
-  *{box-sizing:border-box}
-  html{-webkit-text-size-adjust:100%}
-  body{
-    margin:0; color:var(--ink); overflow-x:hidden; min-height:100vh;
-    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP",system-ui,sans-serif;
-    line-height:1.55; letter-spacing:.01em;
-    background:linear-gradient(160deg,#dfeaff 0%,#e7f6f1 42%,#fdf0e2 78%,#f3e8ff 100%);
-    padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px));
-  }
-  @media (prefers-color-scheme: dark){
-    body{background:linear-gradient(160deg,#071224 0%,#0a1a24 45%,#160f26 100%)}
-  }
-  /* soft coloured light blobs behind the glass */
-  body::before,body::after{
-    content:""; position:fixed; inset:-18vmax; z-index:0; pointer-events:none;
-  }
-  body::before{
-    background:
-      radial-gradient(38vmax 38vmax at 12% 8%, rgba(64,156,255,.55), rgba(64,156,255,0) 62%),
-      radial-gradient(34vmax 34vmax at 88% 18%, rgba(0,199,190,.48), rgba(0,199,190,0) 62%),
-      radial-gradient(30vmax 30vmax at 78% 88%, rgba(255,159,10,.40), rgba(255,159,10,0) 64%),
-      radial-gradient(36vmax 36vmax at 8% 92%, rgba(191,90,242,.36), rgba(191,90,242,0) 64%);
-    filter:blur(46px) saturate(1.25);
-  }
-  body::after{
-    background:
-      radial-gradient(22vmax 22vmax at 55% 42%, rgba(255,255,255,.55), rgba(255,255,255,0) 65%),
-      radial-gradient(18vmax 18vmax at 30% 70%, rgba(255,100,130,.28), rgba(255,100,130,0) 65%);
-    filter:blur(60px);
-  }
-  @media (prefers-color-scheme: dark){
-    body::before{opacity:.62}
-    body::after{opacity:.35}
-  }
-  header.top,.wrap{position:relative;z-index:1}
-  button,input,select,textarea{font:inherit;color:inherit}
-  button{cursor:pointer;-webkit-tap-highlight-color:transparent}
-  .wrap{max-width:880px;margin:0 auto;padding:0 16px 56px}
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; border: 0; background: none; min-height: 2.25rem; }
+  a { color: inherit; text-decoration: none; }
+  svg.ic { flex: none; vertical-align: -3px; }
 
-  .glass,section.card,.tabs-inner,.modal{
-    background:var(--glass);
-    -webkit-backdrop-filter:blur(22px) saturate(1.7);
-    backdrop-filter:blur(22px) saturate(1.7);
-    border:1px solid var(--glass-border);
-    box-shadow:var(--highlight),var(--shadow);
+  #dimwrap { height: 100dvh; transition: filter 1s ease; }
+  #dimwrap.dimmed { filter: brightness(0.45) saturate(0.75); }
+
+  main {
+    height: 100%;
+    max-width: 1600px;
+    margin: 0 auto;
+    display: grid;
+    gap: 10px;
+    padding: max(12px, env(safe-area-inset-top)) 12px calc(12px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+    grid-template-rows: auto auto auto minmax(0, 1fr);
   }
-  @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
-    section.card,.tabs-inner,.modal,.top-inner{background:var(--glass-strong)}
+  .top { display: contents; }
+  .panel {
+    background: var(--surface);
+    border-radius: var(--radius);
+    padding: 16px 20px;
+    container-type: inline-size;
+    min-height: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
   }
 
-  /* ---------- header : floating glass hero ---------- */
-  header.top{padding:calc(16px + env(safe-area-inset-top,0px)) 16px 4px}
-  .top-inner{
-    max-width:848px;margin:0 auto;padding:20px 22px 22px;border-radius:30px;
-    background:var(--glass);
-    -webkit-backdrop-filter:blur(26px) saturate(1.8);
-    backdrop-filter:blur(26px) saturate(1.8);
-    border:1px solid var(--glass-border);
-    box-shadow:var(--highlight),var(--shadow);
+  /* ---- Clock ---- */
+  .date { color: var(--dim); line-height: 1.15; font-size: clamp(1.4rem, 7cqw, 3rem); }
+  /* iPad Safari overlays its fullscreen-exit × at the top-left, on top of
+     the date; indent the date while fullscreen so they never overlap.
+     Normal (non-fullscreen) layout is unchanged. */
+  html.is-fullscreen .date { padding-left: 52px; }
+  .clock {
+    margin-top: 2px;
+    display: flex; flex-wrap: nowrap; align-items: baseline; white-space: nowrap;
+    font-weight: 600; line-height: 1; letter-spacing: -0.035em;
+    font-size: clamp(3.2rem, 26cqw, 11.5rem);
   }
-  .top-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
-  .app-name{font-size:13px;font-weight:700;letter-spacing:.12em;color:var(--muted)}
-  .sync-dot{
-    display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--muted);
-    background:var(--glass-soft);border:1px solid var(--glass-border);border-radius:999px;padding:4px 11px;
-    box-shadow:var(--highlight);
+  .clock .colon { font-weight: 200; color: var(--dim); }
+  /* Seconds: large, at the bottom-right of HH:MM, never wrapping below. */
+  .clock .sec { margin-left: 0.18em; font-weight: 300; color: var(--dim); font-size: 0.6em; }
+  /* ---- Garbage collection (Kawaguchi 4-chome, area 2) ---- */
+  .garbage { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+  .g-chip {
+    display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px;
+    background: var(--surface-2); border-radius: 10px; padding: 6px 12px; font-size: 0.95rem;
   }
-  .sync-dot i{width:8px;height:8px;border-radius:50%;background:#98a5b3;display:inline-block;flex:none}
-  .sync-dot.on i{background:#30d158;box-shadow:0 0 8px rgba(48,209,88,.8)}
-  .sync-dot.busy i{background:#ff9f0a;box-shadow:0 0 8px rgba(255,159,10,.8);animation:syncPulse 1s ease-in-out infinite}
-  .sync-dot.err{color:var(--danger)}
-  .sync-dot.err i{background:#ff453a;box-shadow:0 0 8px rgba(255,69,58,.8)}
-  @keyframes syncPulse{0%,100%{opacity:1}50%{opacity:.35}}
-  input.share-url{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;min-height:46px}
-  header.top input.group-name{
-    width:100%;margin-top:12px;background:transparent;border:none;outline:none;border-radius:0;min-height:0;
-    color:var(--ink);font-size:clamp(27px,6.4vw,38px);font-weight:800;line-height:1.22;letter-spacing:-.01em;
-    padding:2px 0;border-bottom:2px dashed var(--glass-line);transition:border-color .25s;
-  }
-  header.top input.group-name:focus{background:transparent;border-bottom:2px solid var(--accent)}
-  .group-name::placeholder{color:var(--muted);opacity:.55}
-  .group-hint{font-size:12.5px;color:var(--muted);margin-top:7px}
-  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:18px}
-  .stat{
-    background:var(--glass-soft);border:1px solid var(--glass-border);border-radius:20px;
-    padding:12px 14px;min-width:0;box-shadow:var(--highlight);
-    -webkit-backdrop-filter:blur(14px) saturate(1.5);backdrop-filter:blur(14px) saturate(1.5);
-  }
-  .stat .label{font-size:11.5px;font-weight:600;color:var(--muted);letter-spacing:.05em}
-  .stat .value{font-size:clamp(17px,4.4vw,23px);font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
-  .stat .value small{font-size:12px;font-weight:600;color:var(--muted)}
+  .g-chip .g-when { color: var(--sky); white-space: nowrap; }
+  .g-chip strong { font-weight: 600; }
+  .g-chip strong.none { color: var(--dim); font-weight: 400; }
+  .garbage-note { font-size: 0.72rem; color: var(--dim); }
+  .details { margin-top: auto; padding-top: 12px; }
+  .details-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .cell { background: var(--surface-2); border-radius: 12px; padding: 6px 12px; min-width: 0; }
+  .cell .lab { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 0.9rem; color: var(--dim); }
+  .cell .lab svg { color: var(--sky); }
+  .cell .val { font-size: 1.12rem; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .details-note { margin-top: 8px; font-size: 0.9rem; color: var(--dim); }
+  .clock-actions { display: none; margin-top: auto; padding-top: 12px; align-items: center; justify-content: space-between; gap: 12px; }
+  .clock-actions .asof { font-size: 0.9rem; color: var(--dim); }
 
-  /* ---------- floating pill tab bar ---------- */
-  nav.tabs{position:sticky;top:calc(10px + env(safe-area-inset-top,0px));z-index:20;padding:14px 2px 6px}
-  .tabs-inner{
-    display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;border-radius:999px;padding:5px;
-    box-shadow:var(--highlight),var(--shadow-sm);
+  /* ---- Shared bits ---- */
+  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 1.12rem; color: var(--dim); }
+  .panel-head .ttl { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+  .panel-head .ttl .dev { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .more { display: inline-flex; align-items: center; gap: 4px; font-size: 0.9rem; flex: none; }
+  /* Temperature numeral with ℃ fixed at its bottom-right on the same line. */
+  .temp {
+    display: flex; flex-wrap: nowrap; align-items: baseline; white-space: nowrap; flex: none;
+    font-weight: 600; line-height: 1;
   }
-  .tab-btn{
-    border:1px solid transparent;background:transparent;border-radius:999px;min-height:46px;
-    font-weight:700;font-size:15px;color:var(--muted);
-    display:flex;align-items:center;justify-content:center;gap:6px;
-    transition:background .3s,color .3s,box-shadow .3s,transform .15s;
+  .temp .unit { margin-left: 0.06em; font-weight: 300; color: var(--dim); font-size: 0.42em; }
+  .pill-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--surface-2); border-radius: 999px; padding: 6px 16px; font-size: 1rem;
   }
-  .tab-btn:active{transform:scale(.96)}
-  .tab-btn[aria-selected="true"]{
-    color:var(--ink);background:var(--glass-strong);border-color:var(--glass-border);
-    box-shadow:var(--highlight),0 4px 16px rgba(31,64,110,.16);
-  }
-  .tab-badge{background:var(--amber-soft);color:var(--amber);border-radius:999px;font-size:11px;font-weight:800;padding:1px 7px}
-  @keyframes tabIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
-  #tab-record,#tab-settle,#tab-settings{animation:tabIn .38s cubic-bezier(.22,.9,.3,1)}
+  .pill-btn:active { opacity: 0.75; }
+  .pill-btn[disabled] { opacity: 0.5; }
+  .pill-btn.primary { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .spin { animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .err { color: var(--accent); }
 
-  /* ---------- cards & forms ---------- */
-  section.card{border-radius:var(--radius);padding:22px;margin-top:18px}
-  section.card > h2{margin:0 0 4px;font-size:18px;font-weight:800;letter-spacing:-.01em}
-  section.card > .sub{margin:0 0 16px;font-size:13.5px;color:var(--muted)}
-  label.field{display:block;margin-bottom:15px}
-  label.field > span{display:block;font-size:13px;font-weight:700;margin-bottom:7px;color:var(--muted)}
-  label.field > span .req{color:var(--danger);font-size:11px;margin-left:4px}
-  input[type="text"],input[type="url"],input[type="password"],input[type="date"],select,textarea{
-    width:100%;min-height:50px;padding:12px 15px;border:1px solid var(--glass-border);
-    border-radius:16px;background:var(--field);outline:none;font-size:16px;
-    box-shadow:inset 0 1px 3px rgba(20,40,70,.07),var(--highlight);
-    -webkit-backdrop-filter:blur(12px) saturate(1.4);backdrop-filter:blur(12px) saturate(1.4);
-    transition:border-color .2s,box-shadow .2s,background .2s;
+  /* ---- Weather ---- */
+  a.panel:active { opacity: 0.85; }
+  .w-now { margin-top: 4px; display: flex; flex-wrap: nowrap; align-items: flex-end; gap: 12px; }
+  .w-now .wic { color: var(--sky); margin-bottom: 6px; flex: none; }
+  .w-temp { font-size: clamp(3rem, 18cqw, 5.5rem); }
+  .w-cond { margin-bottom: 4px; min-width: 0; }
+  .w-cond .label { font-size: 1.25rem; line-height: 1.3; white-space: nowrap; }
+  .w-cond .feels { color: var(--dim); white-space: nowrap; }
+  .w-today { margin-top: 8px; font-size: 1.12rem; }
+  .w-today .hi { color: var(--accent); }
+  .w-today .lo { color: var(--sky); }
+  .w-today .pop { margin-left: 16px; color: var(--dim); }
+  .w-sub { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 2px 20px; color: var(--dim); }
+  .w-sub span { display: inline-flex; align-items: center; gap: 6px; }
+  .umbrella {
+    margin-top: 8px; align-self: flex-start;
+    display: inline-flex; align-items: center; gap: 8px;
+    background: var(--surface-2); border-radius: 999px; padding: 3px 14px;
   }
-  input:focus,select:focus,textarea:focus{
-    border-color:var(--accent);background:var(--glass-strong);
-    box-shadow:0 0 0 4px var(--accent-soft),var(--highlight);
-  }
-  ::placeholder{color:var(--muted);opacity:.6}
-  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-  @media (max-width:560px){.grid2{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}section.card{padding:19px}}
-  .amount-wrap{position:relative;display:block}
-  .amount-wrap .yen{position:absolute;left:15px;top:50%;transform:translateY(-50%);font-weight:800;color:var(--muted)}
-  .amount-wrap input{padding-left:36px;font-weight:800;font-size:20px;font-variant-numeric:tabular-nums}
-  .btn{
-    display:inline-flex;align-items:center;justify-content:center;gap:8px;
-    min-height:50px;padding:12px 22px;border-radius:999px;border:1px solid var(--glass-border);
-    background:var(--glass-strong);font-weight:700;font-size:15px;text-decoration:none;color:var(--ink);
-    box-shadow:var(--highlight),var(--shadow-sm);
-    -webkit-backdrop-filter:blur(16px) saturate(1.6);backdrop-filter:blur(16px) saturate(1.6);
-    transition:transform .16s cubic-bezier(.3,1.4,.5,1),box-shadow .2s,opacity .2s;
-  }
-  .btn:hover{transform:translateY(-1px)}
-  .btn:active{transform:scale(.965)}
-  .btn.primary{
-    background:linear-gradient(160deg,rgba(90,200,250,.92),var(--accent) 45%,var(--accent2) 130%);
-    border-color:rgba(255,255,255,.5);color:var(--accent-ink);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.65),inset 0 -8px 16px rgba(0,60,140,.18),0 10px 26px rgba(0,113,227,.34);
-  }
-  .btn.danger{background:var(--danger-soft);border-color:transparent;color:var(--danger);box-shadow:var(--highlight)}
-  .btn.small{min-height:42px;padding:8px 16px;font-size:13.5px}
-  .btn.block{width:100%}
-  .btn[disabled]{opacity:.45;cursor:not-allowed;transform:none}
-  .btn-row{display:flex;gap:10px;flex-wrap:wrap}
-  .btn-row .btn{flex:1}
-  .form-error{display:none;background:var(--danger-soft);color:var(--danger);border:1px solid rgba(255,59,48,.25);border-radius:16px;padding:11px 15px;font-size:13.5px;font-weight:600;margin-bottom:15px}
-  .form-error.show{display:block}
+  .umbrella svg { color: var(--sky); }
+  .week { margin-top: auto; border-top: 1px solid var(--border); padding-top: 8px; }
+  .week ol { list-style: none; display: grid; grid-template-columns: repeat(6, 1fr); }
+  .week li { display: flex; flex-direction: column; align-items: center; text-align: center; line-height: 1.25; }
+  .week .dow { font-size: 0.9rem; color: var(--dim); }
+  .week svg { color: var(--sky); margin: 2px 0; }
+  .week .hl { font-size: 0.9rem; white-space: nowrap; }
+  .week .hl .hi { color: var(--accent); }
+  .week .hl .lo { color: var(--sky); }
+  .week .hl .sep { color: var(--dim); }
+  .week .pop { font-size: 0.78rem; color: var(--sky); }
+  .loading { margin-top: 24px; font-size: 1.4rem; color: var(--dim); }
 
-  /* members */
-  .member-add{display:flex;gap:10px}
-  .member-add input{flex:1;min-width:0}
-  .member-add .btn{flex:none}
-  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:15px}
-  .chip{
-    display:inline-flex;align-items:center;gap:8px;background:var(--accent-soft);
-    border:1px solid var(--glass-border);box-shadow:var(--highlight);
-    border-radius:999px;padding:6px 8px 6px 15px;font-weight:700;font-size:14.5px;min-height:42px;
-    -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
+  /* ---- Room ---- */
+  .r-temp { margin-top: 4px; color: var(--accent); font-size: clamp(3rem, 26cqw, 5.5rem); }
+  .r-hum { margin-top: 8px; display: inline-flex; align-items: center; gap: 6px; font-size: 1.25rem; }
+  .r-hum svg { color: var(--sky); }
+  .r-hum .lab { font-size: 1rem; color: var(--dim); }
+  .chart { margin-top: 10px; }
+  .chart svg { width: 100%; height: 76px; display: block; }
+  .chart figcaption { margin-top: 4px; font-size: 0.78rem; line-height: 1.5; color: var(--dim); }
+  .chart .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  .chart .axis { display: flex; justify-content: space-between; }
+  .dot-a { color: var(--accent); } .dot-s { color: var(--sky); }
+  .room-foot { margin-top: auto; padding-top: 10px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .room-asof { font-size: 0.9rem; color: var(--dim); }
+  .app-link {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--surface-2); border-radius: 999px; padding: 8px 16px; min-height: 40px; font-size: 0.95rem;
   }
-  .chip button{
-    border:none;background:rgba(120,140,165,.22);color:inherit;width:28px;height:28px;border-radius:50%;
-    font-size:15px;line-height:1;display:flex;align-items:center;justify-content:center;padding:0;
-    transition:transform .15s;
-  }
-  .chip button:active{transform:scale(.88)}
-  .empty{
-    border:1.5px dashed var(--glass-line);border-radius:20px;padding:20px;text-align:center;
-    color:var(--muted);font-size:14px;background:var(--glass-soft);
-  }
-  .empty strong{display:block;color:var(--ink);font-size:15px;margin-bottom:4px}
+  .app-link:active { opacity: 0.75; }
+  .unconnected { padding: 14px 0 4px; }
+  .unconnected .big { font-size: 1.9rem; font-weight: 500; color: var(--dim); }
+  .unconnected p { margin-top: 10px; font-size: 1.05rem; line-height: 1.6; color: var(--dim); }
+  .unconnected .pill-btn { margin-top: 16px; padding: 8px 20px; font-size: 1.05rem; }
+  .app-notice { margin-top: 6px; font-size: 0.9rem; color: var(--accent); display: none; }
 
-  /* participant checkboxes */
-  .participants{display:flex;flex-wrap:wrap;gap:8px}
-  .p-chip{
-    display:inline-flex;align-items:center;gap:8px;min-height:48px;padding:10px 16px;
-    border:1px solid var(--glass-border);border-radius:999px;background:var(--field);
-    box-shadow:var(--highlight);font-weight:700;font-size:14.5px;cursor:pointer;user-select:none;
-    -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
-    transition:background .22s,border-color .22s,transform .15s,color .22s;
-  }
-  .p-chip:active{transform:scale(.96)}
-  .p-chip input{width:19px;height:19px;accent-color:var(--accent);margin:0;flex:none}
-  .p-chip:has(input:checked){background:var(--accent-soft);border-color:var(--accent)}
-  .p-chip:has(input:not(:checked)){color:var(--muted)}
-  .p-tools{display:flex;gap:8px;margin-top:10px}
-  .link-btn{border:none;background:none;color:var(--accent);font-weight:700;font-size:13.5px;min-height:38px;padding:6px 10px;border-radius:999px;transition:transform .15s}
-  .link-btn:active{transform:scale(.94)}
+  /* ---- Hourly ---- */
+  .hourly-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .hourly-head h2 { font-size: 1.12rem; font-weight: 400; color: var(--dim); }
+  .hourly-tools { display: flex; align-items: center; gap: 8px; }
+  .hourly-tools .asof { font-size: 0.9rem; color: var(--dim); }
+  .hours { list-style: none; margin-top: 12px; flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(12, 1fr); }
+  .hours li { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; line-height: 1.2; min-height: 0; }
+  .hours .hh { color: var(--dim); }
+  .hours .hh.now { color: var(--text); font-weight: 600; }
+  .hours svg { color: var(--sky); }
+  .hours .ht { font-size: 1.12rem; font-weight: 500; }
+  .hours .bar { flex: 1; min-height: 36px; width: 16px; display: flex; align-items: flex-end; background: var(--surface-2); border-radius: 6px; overflow: hidden; }
+  .hours .bar i { display: block; width: 100%; background: var(--sky); border-radius: 6px; }
+  .hours .hp { font-size: 0.9rem; color: var(--sky); }
+  .hours .hm { font-size: 0.78rem; color: var(--dim); }
+  .hourly-note { margin-top: 8px; text-align: right; font-size: 0.78rem; color: var(--dim); }
+  .hourly-empty { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 1.25rem; color: var(--dim); padding: 24px 0; }
 
-  /* expense list */
-  .expense{
-    border:1px solid var(--glass-border);border-radius:20px;padding:16px 17px;margin-bottom:11px;
-    background:var(--glass-soft);box-shadow:var(--highlight);
-    -webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4);
+  /* ---- iPad Pro layout: top 3 panels + 12-hour forecast ----
+     Chosen by JS (html.layout-pro): auto mode keys off width AND height so a
+     Pro in Safari (1194 wide, height shrunk by toolbars) is never mistaken
+     for a mini (1133x744); the settings screen can also force it. */
+  html.layout-pro main {
+    gap: 12px;
+    padding: max(20px, env(safe-area-inset-top)) 20px calc(20px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+    grid-template-rows: auto minmax(0, 1fr);
   }
-  .expense-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
-  .expense-title{font-weight:800;font-size:16.5px;min-width:0;overflow-wrap:anywhere}
-  .expense-amount{font-weight:800;font-size:20px;white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
-  .expense-meta{font-size:13px;color:var(--muted);margin-top:5px;overflow-wrap:anywhere}
-  .expense-meta .payer{color:var(--amber);font-weight:700}
-  .expense-actions{display:flex;gap:8px;margin-top:12px}
-  .expense-actions .btn{flex:1}
-  .list-total{display:flex;justify-content:space-between;align-items:baseline;border-top:1px solid var(--glass-line);padding-top:15px;margin-top:6px;font-weight:800}
-  .list-total .num{font-size:24px;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
-
-  /* settlement */
-  .balance{padding:14px 0;border-bottom:1px solid var(--glass-line)}
-  .balance:last-child{border-bottom:none}
-  .balance-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
-  .balance-name{font-weight:800;font-size:16.5px}
-  .balance-num{font-weight:800;font-size:20px;white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
-  .balance-num.pos{color:var(--pos)}
-  .balance-num.neg{color:var(--danger)}
-  .balance-num.zero{color:var(--muted)}
-  .balance-detail{font-size:12.5px;color:var(--muted);margin-top:3px;font-variant-numeric:tabular-nums}
-  .bar-track{height:9px;border-radius:99px;background:var(--field);border:1px solid var(--glass-border);margin-top:9px;overflow:hidden;box-shadow:inset 0 1px 3px rgba(20,40,70,.10)}
-  .bar{height:100%;border-radius:99px;background:linear-gradient(90deg,#30d158,#00c7be);min-width:0;transition:width .45s cubic-bezier(.22,.9,.3,1)}
-  .bar.neg{background:linear-gradient(90deg,#ff6961,#ff9f0a)}
-  .transfer{
-    display:flex;align-items:center;gap:11px;border-radius:22px;padding:17px 18px;margin-bottom:11px;
-    background:linear-gradient(140deg,rgba(48,209,88,.20),rgba(0,199,190,.14));
-    border:1px solid var(--glass-border);box-shadow:var(--highlight),var(--shadow-sm);
-    -webkit-backdrop-filter:blur(16px) saturate(1.5);backdrop-filter:blur(16px) saturate(1.5);
-  }
-  .transfer .who{font-weight:800;font-size:16.5px;min-width:0;overflow-wrap:anywhere}
-  .transfer .arrow{color:var(--pos);font-weight:900;font-size:19px;flex:none}
-  .transfer .amt{margin-left:auto;font-weight:900;font-size:22px;white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
-  .settled{text-align:center;padding:24px 12px;font-size:16.5px;font-weight:800;color:var(--pos)}
-  .note{font-size:12.5px;color:var(--muted);margin-top:12px}
-
-  /* settings */
-  .sync-status{border-radius:16px;padding:13px 16px;font-size:13.5px;margin-top:15px;display:none;overflow-wrap:anywhere;border:1px solid var(--glass-border)}
-  .sync-status.show{display:block}
-  .sync-status.ok{background:var(--accent-soft);color:var(--ink)}
-  .sync-status.err{background:var(--danger-soft);color:var(--danger);font-weight:600}
-  .sync-status.info{background:var(--amber-soft);color:var(--ink)}
-  .last-sync{font-size:13px;color:var(--muted);margin-top:11px}
-  ol.steps{margin:0 0 15px;padding-left:22px;font-size:14px}
-  ol.steps li{margin-bottom:8px}
-  code.inline{background:var(--field);border:1px solid var(--glass-border);border-radius:7px;padding:1px 6px;font-size:.92em;font-family:ui-monospace,Menlo,Consolas,monospace}
-  textarea.code{
-    font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.5;
-    min-height:300px;white-space:pre;overflow:auto;border-radius:18px;
+  html.layout-pro .top { display: grid; grid-template-columns: repeat(12, 1fr); gap: 12px; min-height: 0; }
+  html.layout-pro .clock-panel { grid-column: span 5; }
+  html.layout-pro .weather-panel { grid-column: span 4; }
+  html.layout-pro .room-panel { grid-column: span 3; }
+  html.layout-pro .panel { padding: 20px; }
+  /* Safari toolbars / shorter windows: tighten so nothing clips. */
+  @media (max-height: 830px) {
+    html.layout-pro main { gap: 10px; padding-top: max(14px, env(safe-area-inset-top)); padding-bottom: calc(14px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px))); }
+    html.layout-pro .panel { padding: 14px 18px; }
+    html.layout-pro .chart svg { height: 56px; }
+    html.layout-pro .hours .bar { min-height: 20px; }
+    html.layout-pro .details { padding-top: 8px; }
+    html.layout-pro .garbage { margin-top: 8px; }
+    html.layout-pro .g-chip { padding: 4px 10px; font-size: 0.9rem; }
+    html.layout-pro .week { padding-top: 6px; }
   }
 
-  /* toast & modal */
-  #toast{
-    position:fixed;left:50%;transform:translate(-50%,16px) scale(.96);z-index:60;
-    bottom:calc(22px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
-    background:rgba(22,32,46,.72);color:#f5f9ff;font-weight:700;font-size:14px;
-    -webkit-backdrop-filter:blur(20px) saturate(1.6);backdrop-filter:blur(20px) saturate(1.6);
-    border:1px solid rgba(255,255,255,.28);
-    padding:13px 22px;border-radius:999px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 14px 36px rgba(0,0,0,.30);
-    opacity:0;pointer-events:none;transition:opacity .28s,transform .28s cubic-bezier(.3,1.3,.5,1);max-width:92vw;text-align:center;
+  /* ---- iPad mini layout (1133x744 landscape): clock left, temps right ---- */
+  html.layout-mini main {
+    gap: 12px;
+    padding: max(16px, env(safe-area-inset-top)) 16px calc(16px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+    grid-template-columns: 1.3fr 1fr;
+    grid-template-rows: 1fr 1fr;
   }
-  #toast.show{opacity:1;transform:translate(-50%,0) scale(1)}
-  .modal-back{
-    position:fixed;inset:0;background:rgba(10,20,36,.38);z-index:50;display:none;
-    align-items:center;justify-content:center;padding:20px;
-    -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+  html.layout-mini .clock-panel { grid-row: 1 / 3; justify-content: center; padding: 28px; }
+  html.layout-mini .weather-panel { grid-column: 2; grid-row: 1; justify-content: center; padding: 24px 28px; }
+  html.layout-mini .room-panel { grid-column: 2; grid-row: 2; justify-content: center; padding: 24px 28px; }
+  html.layout-mini .hourly-panel, html.layout-mini .details, html.layout-mini .week,
+  html.layout-mini .w-sub, html.layout-mini .umbrella, html.layout-mini .chart { display: none; }
+  html.layout-mini .clock-actions { display: flex; flex-wrap: wrap; }
+  html.layout-mini .date { font-size: clamp(1.5rem, 8cqw, 3.5rem); }
+  html.layout-mini .clock { font-size: clamp(3.5rem, 27cqw, 13rem); }
+  html.layout-mini .w-temp { font-size: clamp(3rem, 24cqw, 9rem); }
+  html.layout-mini .r-temp { font-size: clamp(3rem, 24cqw, 9rem); }
+  html.layout-mini .w-cond .label { font-size: 1.5rem; }
+  html.layout-mini .r-hum { font-size: 1.8rem; }
+  html.layout-mini .r-hum .lab { font-size: 1.1rem; }
+
+  /* ---- Narrow / portrait phones: compact stack, still one screen ---- */
+  @media (max-width: 699px) {
+    main { gap: 8px; padding: 10px 10px calc(10px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px))); }
+    .panel { padding: 10px 14px; border-radius: 16px; }
+    .date { font-size: 1.3rem; }
+    .clock { font-size: clamp(2.8rem, 19cqw, 4.5rem); }
+    .details, .details-note { display: none; }
+    .w-sub, .umbrella, .week, .chart { display: none; }
+    .w-temp, .r-temp { font-size: 3.4rem; }
+    .w-now .wic svg { width: 40px; height: 40px; }
+    .loading { margin-top: 12px; font-size: 1.1rem; }
+    .unconnected { padding: 6px 0 0; }
+    .unconnected .pill-btn { margin-top: 10px; }
+    .room-foot { padding-top: 6px; }
+    .hourly-head { align-items: center; flex-wrap: nowrap; }
+    .hourly-head h2 { display: none; }
+    .hourly-tools { flex-wrap: nowrap; gap: 6px; }
+    .hourly-tools .pill-btn { padding: 5px 9px; font-size: 0.92rem; }
+    .hours .bar { min-height: 18px; }
+    .pill-btn { flex: none; }
+    .hourly-tools .asof { display: none; }
+    .hours .ht { font-size: 0.95rem; }
+    .hours .hp { font-size: 0.78rem; }
+    .hours .hm { display: none; }
+    .hourly-note { display: none; }
+    .unconnected .big { font-size: 1.5rem; }
+    .unconnected p { font-size: 0.95rem; }
   }
-  .modal-back.show{display:flex}
-  @keyframes modalIn{from{opacity:0;transform:scale(.92) translateY(10px)}to{opacity:1;transform:none}}
-  .modal{border-radius:28px;padding:24px;max-width:420px;width:100%;animation:modalIn .32s cubic-bezier(.22,1.2,.36,1)}
-  .modal h3{margin:0 0 8px;font-size:17.5px;font-weight:800}
-  .modal p{margin:0 0 19px;font-size:14px;color:var(--muted);overflow-wrap:anywhere}
-  [hidden]{display:none !important}
-  @media (prefers-reduced-motion: reduce){*{transition:none !important;animation:none !important}}
+
+  /* ---- Fullscreen notice toast ---- */
+  #fs-toast {
+    position: fixed; left: 50%; transform: translateX(-50%);
+    bottom: calc(18px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+    z-index: 30; max-width: min(92vw, 560px);
+    background: var(--surface-2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 14px;
+    padding: 12px 18px; line-height: 1.6; text-align: center;
+    display: none;
+  }
+  #fs-toast.show { display: block; }
+
+  /* ---- Settings / SwitchBot controls overlays ---- */
+  #settings, #controls {
+    position: fixed; inset: 0; z-index: 10; overflow-y: auto;
+    background: rgba(0,0,0,0.6); padding: 16px;
+    display: none;
+  }
+  #settings.open, #controls.open { display: block; }
+  .ctl-status { margin-top: 14px; min-height: 1.6em; line-height: 1.6; color: var(--dim); }
+  .ctl-status.err { color: var(--accent); }
+  .ctl-grid { margin-top: 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .ctl-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    background: var(--surface-2); border-radius: 14px; padding: 10px 12px 10px 16px; min-width: 0;
+  }
+  .ctl-name { display: inline-flex; align-items: center; gap: 8px; font-size: 1.05rem; min-width: 0; }
+  .ctl-name svg { color: var(--accent); }
+  .ctl-pair { display: inline-flex; gap: 6px; flex: none; }
+  .ctl-pair button {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 999px;
+    padding: 6px 16px; font-size: 0.95rem; min-height: 40px; min-width: 64px;
+  }
+  .ctl-pair button:active { opacity: 0.75; }
+  .ctl-pair button[disabled] { opacity: 0.5; }
+  .ctl-pair button.sent { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  @media (max-width: 699px) {
+    .ctl-grid { grid-template-columns: 1fr; }
+    .garbage { margin-top: 8px; gap: 4px 6px; }
+    .g-chip { padding: 4px 9px; font-size: 0.82rem; border-radius: 8px; }
+    .garbage-note { font-size: 0.66rem; }
+  }
+  .sheet {
+    max-width: 680px; margin: 24px auto;
+    background: var(--surface); border-radius: var(--radius); padding: 24px;
+    padding-bottom: calc(24px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+  }
+  .sheet-head { display: flex; align-items: center; justify-content: space-between; }
+  .sheet-head h2 { font-size: 1.5rem; font-weight: 600; }
+  .icon-btn { background: var(--surface-2); border-radius: 999px; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+  .notice { margin-top: 16px; background: var(--surface-2); border-radius: 12px; padding: 12px 16px; display: none; line-height: 1.6; }
+  .notice.show { display: block; }
+  .sheet section { margin-top: 32px; }
+  .sheet h3 { font-size: 1.25rem; font-weight: 500; }
+  .sheet .desc { margin-top: 8px; line-height: 1.7; color: var(--dim); }
+  .sheet code { background: var(--surface-2); border-radius: 6px; padding: 1px 6px; font-size: 0.92em; }
+  .field { display: grid; gap: 6px; margin-top: 16px; }
+  .field input[type="url"], .field input[type="password"], .field input[type="time"] {
+    width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 12px;
+    padding: 10px 16px; font-size: 1rem; min-height: 44px;
+  }
+  .btn-row { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .btn-row .pill-btn { padding: 8px 20px; font-size: 1.05rem; }
+  details.worker { margin-top: 18px; background: var(--surface-2); border-radius: 12px; padding: 14px 16px; }
+  details.worker summary { cursor: pointer; min-height: 36px; display: flex; align-items: center; font-weight: 500; }
+  details.worker pre {
+    margin-top: 12px; overflow-x: auto; background: var(--bg); border-radius: 10px; padding: 14px;
+    font-size: 0.8rem; line-height: 1.55; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .dim-modes, .device-modes, .layout-modes { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; }
+  .device-modes { margin-top: 0; }
+  .dim-modes button, .device-modes button, .layout-modes button { background: var(--surface-2); border-radius: 999px; padding: 8px 20px; font-size: 1rem; min-height: 44px; }
+  .dim-modes button[aria-pressed="true"], .device-modes button[aria-pressed="true"], .layout-modes button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .dim-times { margin-top: 16px; display: none; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+  .dim-times.show { display: flex; }
+  .dim-times label { display: grid; gap: 6px; }
+  .dim-times input { background: var(--bg); border: 1px solid var(--border); border-radius: 12px; padding: 10px 16px; font-size: 1.1rem; min-height: 44px; }
+  .dim-times .tilde { padding-bottom: 12px; color: var(--dim); font-size: 1.1rem; }
 </style>
+<script>
+/* Decide the layout before first paint. Keep in sync with effectiveLayout()
+   in the main script: auto = mini only when BOTH width and height are
+   mini-sized (1133x744), so an iPad Pro (1194 wide) stays on the Pro layout
+   even when Safari toolbars shrink its height. */
+(function () {
+  var mode = "auto";
+  try {
+    var s = JSON.parse(localStorage.getItem("ipad-dashboard-settings-v1") || "null");
+    if (s && (s.layoutMode === "pro" || s.layoutMode === "mini" || s.layoutMode === "auto")) mode = s.layoutMode;
+  } catch (e) {}
+  var w = window.innerWidth, h = window.innerHeight, eff;
+  if (mode === "pro" || mode === "mini") eff = mode;
+  else if (w <= 699) eff = "stack";
+  else if (w > h && w <= 1160 && h <= 780) eff = "mini";
+  else if (w > h && w >= 900) eff = "pro";
+  else eff = "stack";
+  document.documentElement.classList.add("layout-" + eff);
+})();
+</script>
 </head>
 <body>
+<div id="dimwrap">
+  <main>
+    <section class="top">
+      <div class="panel clock-panel">
+        <div>
+          <p class="date" id="date">—</p>
+          <p class="clock" id="clock" aria-label="現在時刻"><span id="clock-hm">-:--</span><span class="sec" id="clock-sec">--</span></p>
+        </div>
+        <section class="garbage" id="garbage" aria-label="ゴミ収集（川口4丁目・地区2）"></section>
+        <section class="details" aria-label="川口市の天気詳細">
+          <div class="details-grid" id="details-grid"></div>
+          <p class="details-note" id="details-note"></p>
+        </section>
+        <div class="clock-actions">
+          <span class="asof" id="clock-asof">取得中…</span>
+          <span style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="pill-btn" data-act="controls" aria-label="照明とエアコンの操作を開く"><span data-icon="bulb"></span>操作</button>
+            <button type="button" class="pill-btn" data-act="refresh" aria-label="今すぐ更新"><span data-icon="refresh"></span>更新</button>
+            <button type="button" class="pill-btn" data-act="settings" aria-label="設定を開く"><span data-icon="settings"></span>設定</button>
+            <button type="button" class="pill-btn" data-act="fullscreen" aria-label="全画面表示にする"><span data-icon="expand"></span><span class="fs-label">全画面</span></button>
+          </span>
+        </div>
+      </div>
 
-<header class="top">
-  <div class="top-inner">
-    <div class="top-row">
-      <span class="app-name">割り勘・立替精算</span>
-      <span class="sync-dot" id="syncDot"><i></i><span id="syncDotText">ローカル保存</span></span>
-    </div>
-    <input class="group-name" id="groupName" type="text" placeholder="グループ名を入力" maxlength="60" aria-label="グループ（イベント）名">
-    <div class="group-hint">例：沖縄旅行、忘年会、合宿 など（タップして編集）</div>
-    <div class="stats">
-      <div class="stat"><div class="label">合計支出</div><div class="value" id="statTotal">¥0</div></div>
-      <div class="stat"><div class="label">メンバー</div><div class="value" id="statMembers">0<small> 人</small></div></div>
-      <div class="stat"><div class="label">支出</div><div class="value" id="statExpenses">0<small> 件</small></div></div>
-      <div class="stat"><div class="label">精算の送金</div><div class="value" id="statTransfers">0<small> 件</small></div></div>
-    </div>
-  </div>
-</header>
+      <a class="panel weather-panel" id="weather-panel" target="_blank" rel="noreferrer"
+         href="https://tenki.jp/forecast/3/14/4310/11203/"
+         aria-label="川口市の天気を詳しく見る（tenki.jp）">
+        <p class="panel-head">
+          <span class="ttl"><span data-icon="pin"></span>川口市の天気</span>
+          <span class="more">詳しく見る <span data-icon="external"></span></span>
+        </p>
+        <div id="weather-body"><p class="loading">天気を取得中…</p></div>
+        <div class="week" id="week" aria-label="週間天気（下段は降水確率）" hidden></div>
+      </a>
 
-<div class="wrap">
-  <nav class="tabs" aria-label="画面切り替え">
-    <div class="tabs-inner" role="tablist">
-      <button class="tab-btn" role="tab" data-tab="record" aria-selected="true">記録</button>
-      <button class="tab-btn" role="tab" data-tab="settle" aria-selected="false">精算<span class="tab-badge" id="settleBadge" hidden>0</span></button>
-      <button class="tab-btn" role="tab" data-tab="settings" aria-selected="false">設定・同期</button>
-    </div>
-  </nav>
-
-  <!-- ============ 記録 ============ -->
-  <div id="tab-record">
-    <section class="card">
-      <h2>メンバー</h2>
-      <p class="sub">割り勘に参加する人を追加してください。</p>
-      <form class="member-add" id="memberForm">
-        <input type="text" id="memberName" placeholder="名前（例：たろう）" maxlength="30" autocomplete="off" aria-label="メンバー名">
-        <button class="btn primary" type="submit">追加</button>
-      </form>
-      <div class="chips" id="memberChips"></div>
-      <div class="empty" id="memberEmpty" style="margin-top:14px">
-        <strong>まだメンバーがいません</strong>
-        上の欄に名前を入れて「追加」を押してください。2人以上登録すると支出を記録できます。
+      <div class="panel room-panel">
+        <p class="panel-head"><span class="ttl"><span data-icon="thermo"></span>リビング<span class="dev" id="room-device"></span></span></p>
+        <div id="room-body"></div>
+        <div class="room-foot">
+          <span class="room-asof" id="room-asof"></span>
+          <a class="app-link" id="switchbot-link" href="switchbot://"><span data-icon="external"></span>SwitchBotアプリを開く</a>
+        </div>
+        <p class="app-notice" id="app-notice" role="status">アプリを開けませんでした。SwitchBotアプリがインストールされているか確認してください。</p>
       </div>
     </section>
 
-    <section class="card" id="expenseFormCard">
-      <h2 id="expenseFormTitle">支出を追加</h2>
-      <p class="sub">誰かが立て替えた支払いを記録します。</p>
-      <div class="form-error" id="expenseError" role="alert"></div>
-      <form id="expenseForm">
-        <label class="field"><span>内容<span class="req">必須</span></span>
-          <input type="text" id="expTitle" placeholder="例：居酒屋、タクシー、ホテル代" maxlength="80" autocomplete="off">
-        </label>
-        <div class="grid2">
-          <label class="field"><span>金額<span class="req">必須</span></span>
-            <span class="amount-wrap"><span class="yen">¥</span>
-              <input type="text" id="expAmount" inputmode="numeric" placeholder="0" autocomplete="off">
-            </span>
-          </label>
-          <label class="field"><span>日付</span>
-            <input type="date" id="expDate">
-          </label>
+    <section class="panel hourly-panel" aria-label="時間ごとの天気">
+      <div class="hourly-head">
+        <h2>これからの12時間</h2>
+        <div class="hourly-tools">
+          <span class="asof" id="hourly-asof">Open-Meteo</span>
+          <button type="button" class="pill-btn" data-act="controls" aria-label="照明とエアコンの操作を開く"><span data-icon="bulb"></span>操作</button>
+          <button type="button" class="pill-btn" data-act="refresh" aria-label="今すぐ更新"><span data-icon="refresh"></span>更新</button>
+          <button type="button" class="pill-btn" data-act="settings" aria-label="設定を開く"><span data-icon="settings"></span>設定</button>
+          <button type="button" class="pill-btn" data-act="fullscreen" aria-label="全画面表示にする"><span data-icon="expand"></span><span class="fs-label">全画面</span></button>
         </div>
-        <label class="field"><span>支払った人（立替えた人）</span>
-          <select id="expPayer"></select>
+      </div>
+      <div id="hourly-body" style="display:contents"><p class="hourly-empty">天気を取得中…</p></div>
+    </section>
+  </main>
+</div>
+
+<p id="fs-toast" role="status"></p>
+
+<div id="controls" role="dialog" aria-modal="true" aria-label="SwitchBot操作">
+  <div class="sheet">
+    <div class="sheet-head">
+      <h2>照明・エアコン操作</h2>
+      <button type="button" class="icon-btn" id="controls-close" aria-label="操作を閉じる"><span data-icon="x"></span></button>
+    </div>
+    <p class="ctl-status" id="ctl-status" role="status" aria-live="polite"></p>
+    <div class="ctl-grid" id="ctl-grid"></div>
+    <div class="btn-row">
+      <button type="button" class="pill-btn" id="controls-settings"><span data-icon="settings"></span>設定（操作キー）</button>
+    </div>
+  </div>
+</div>
+
+<div id="settings" role="dialog" aria-modal="true" aria-label="設定">
+  <div class="sheet">
+    <div class="sheet-head">
+      <h2>設定</h2>
+      <button type="button" class="icon-btn" id="settings-close" aria-label="設定を閉じる"><span data-icon="x"></span></button>
+    </div>
+    <p class="notice" id="notice" role="status"></p>
+
+    <section aria-label="SwitchBot接続">
+      <h3>SwitchBot 室温・操作（中継エンドポイント）</h3>
+      <p class="desc">
+        SwitchBot API はブラウザから直接呼べず（CORS非対応）、トークンとシークレットをHTMLに書くと公開されてしまいます。
+        そのため、このページは「中継エンドポイント」から室温・湿度のJSONだけを受け取ります。
+        中継が <code>{"temperature": 21.5, "humidity": 45}</code> の形式で返すURLを登録してください
+        （<code>battery</code> があれば併せて表示します）。
+        室温の取得元は温湿度計とハブ2から選べます。
+        照明・エアコンの操作は、中継URLの <code>/control</code> へ操作キー（合言葉）付きで送信します。
+        URL・取得元の選択・操作キーはこの端末のブラウザ内にだけ保存されます。
+      </p>
+      <form id="relay-form">
+        <label class="field">中継エンドポイントURL
+          <input type="url" id="relay-url" placeholder="https://example.workers.dev/" autocomplete="off" inputmode="url" />
         </label>
-        <div class="field" style="margin-bottom:16px">
-          <span style="display:block;font-size:13px;font-weight:700;margin-bottom:6px">割り勘の対象メンバー</span>
-          <div class="participants" id="expParticipants"></div>
-          <div class="p-tools">
-            <button type="button" class="link-btn" id="selectAllBtn">全員選択</button>
-            <button type="button" class="link-btn" id="selectNoneBtn">全員解除</button>
+        <label class="field">操作キー（合言葉）
+          <input type="password" id="control-key" placeholder="中継Workerの CONTROL_KEY と同じ合言葉" autocomplete="off" />
+        </label>
+        <p class="desc">照明・エアコンを操作するときに使います。未入力のときは操作ボタンから送信しません。</p>
+        <div class="field"><span>室温の取得元</span>
+          <div class="device-modes" role="group" aria-label="室温の取得元" id="device-modes">
+            <button type="button" data-device="meter">温湿度計</button>
+            <button type="button" data-device="hub2">ハブ2</button>
           </div>
         </div>
         <div class="btn-row">
-          <button type="button" class="btn" id="cancelEditBtn" hidden>編集をやめる</button>
-          <button type="submit" class="btn primary" id="expenseSubmitBtn">支出を追加する</button>
+          <button type="submit" class="pill-btn primary" id="relay-save">保存して接続テスト</button>
+          <button type="button" class="pill-btn" id="relay-clear">接続を解除</button>
         </div>
       </form>
+      <details class="worker">
+        <summary>中継の作り方（Cloudflare Workers 無料枠の例）</summary>
+        <p class="desc">
+          Cloudflare Workers に下のコードを貼り、環境変数（シークレット）に
+          <code>SWITCHBOT_TOKEN</code>・<code>SWITCHBOT_SECRET</code>・<code>SWITCHBOT_DEVICE_ID</code>（温湿度計）・<code>SWITCHBOT_HUB2_DEVICE_ID</code>（ハブ2）・<code>CONTROL_KEY</code>（操作の合言葉、自分で決めた文字列）の5つを登録してください。
+          トークンとシークレットは SwitchBotアプリの「プロフィール → 設定 → アプリバージョンを10回タップ → 開発者向けオプション」で確認できます。
+          デバイスIDは <code>GET https://api.switch-bot.com/v1.1/devices</code> の応答で、温湿度計とハブ2それぞれの <code>deviceId</code> を確認してください。
+          このページは取得元に応じて中継URLに <code>?device=meter</code>（温湿度計）または <code>?device=hub2</code>（ハブ2）を付けて呼び分けます。
+          照明・エアコンの操作は中継URLの <code>/control</code> に <code>POST</code> し、ヘッダー <code>X-Control-Key</code> が <code>CONTROL_KEY</code> と一致したときだけ実行されます。
+          上の「操作キー（合言葉）」欄には <code>CONTROL_KEY</code> と同じ文字列を入れてください（合言葉を知る人だけが操作できます）。
+          デプロイ後に発行される <code>https://〜.workers.dev/</code> のURLを上の欄に登録します。
+        </p>
+        <pre id="worker-code">export default {
+  async fetch(request, env) {
+    const cors = {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, X-Control-Key",
+    };
+    if (request.method === "OPTIONS") {
+      return new Response(null, { headers: cors });
+    }
+
+    async function signedHeaders() {
+      const t = Date.now().toString();
+      const nonce = crypto.randomUUID();
+      const key = await crypto.subtle.importKey(
+        "raw", new TextEncoder().encode(env.SWITCHBOT_SECRET),
+        { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+      const sig = await crypto.subtle.sign(
+        "HMAC", key,
+        new TextEncoder().encode(env.SWITCHBOT_TOKEN + t + nonce));
+      const sign = btoa(String.fromCharCode(...new Uint8Array(sig)));
+      return {
+        Authorization: env.SWITCHBOT_TOKEN,
+        sign: sign, t: t, nonce: nonce,
+      };
+    }
+
+    const url = new URL(request.url);
+
+    // 照明・エアコンの操作: POST /control
+    // ヘッダー X-Control-Key が CONTROL_KEY と一致したときだけ実行
+    if (url.pathname.replace(/^\/+/, "/") === "/control") {
+      if (request.method !== "POST") {
+        return Response.json(
+          { ok: false, error: "method not allowed" },
+          { status: 405, headers: cors });
+      }
+      if (!env.CONTROL_KEY ||
+          request.headers.get("X-Control-Key") !== env.CONTROL_KEY) {
+        return Response.json(
+          { ok: false, error: "unauthorized" },
+          { status: 401, headers: cors });
+      }
+      const targets = {
+        living: "CAE877DEA40B",       // リビング照明
+        ceiling15: "D169BD2A8515",    // シーリング15
+        ceiling69: "E55C54823469",    // シーリング69
+        floor: "90E5B10B0446",        // フロアライト
+        kitchenFront: "94A990781B6E", // キッチン手前
+        kitchenBack: "84FCE6B473DE",  // キッチン奥
+        washroom: "14C19FA74D8A",     // 洗面所
+        sink: "14C19FAC6E6A",         // シンク上
+        toilet: "14C19FAE7DB6",       // トイレ
+        wic: "70AF092FF5CE",          // WIC
+        ac: "02-202612201706-57630528", // エアコン
+      };
+      let body;
+      try { body = await request.json(); } catch (e) { body = {}; }
+      const deviceId = targets[body.target];
+      if (!deviceId || (body.command !== "on" &amp;&amp; body.command !== "off")) {
+        return Response.json(
+          { ok: false, error: "bad request" },
+          { status: 400, headers: cors });
+      }
+      const headers = await signedHeaders();
+      headers["Content-Type"] = "application/json";
+      const res = await fetch(
+        "https://api.switch-bot.com/v1.1/devices/" +
+          deviceId + "/commands",
+        { method: "POST", headers: headers,
+          body: JSON.stringify({
+            command: body.command === "on" ? "turnOn" : "turnOff",
+            parameter: "default",
+            commandType: "command",
+          }) });
+      const data = await res.json().catch(() =&gt; ({}));
+      // 成功・失敗とも HTTP 200 で返し、SwitchBot の statusCode と
+      // message をそのまま含める（ダッシュボードが失敗理由を表示する）。
+      // 操作キーが一致しないときだけ上の 401 になる。
+      return Response.json(
+        { ok: res.ok &amp;&amp; data.statusCode === 100,
+          statusCode: data.statusCode, message: data.message },
+        { headers: cors });
+    }
+
+    // 室温・湿度の取得: GET /?device=meter|hub2
+    const deviceId =
+      url.searchParams.get("device") === "hub2"
+        ? env.SWITCHBOT_HUB2_DEVICE_ID
+        : env.SWITCHBOT_DEVICE_ID;
+    const res = await fetch(
+      "https://api.switch-bot.com/v1.1/devices/" +
+        deviceId + "/status",
+      { headers: await signedHeaders() });
+    const data = await res.json();
+    const b = data.body || {};
+    return Response.json(
+      { temperature: b.temperature, humidity: b.humidity,
+        battery: b.battery },
+      { headers: cors });
+  }
+};</pre>
+        <div class="btn-row">
+          <button type="button" class="pill-btn" id="worker-copy">コードをコピー</button>
+        </div>
+      </details>
     </section>
 
-    <section class="card">
-      <h2>支出一覧</h2>
-      <p class="sub" id="expenseListSub">記録した支出が新しい順に並びます。</p>
-      <div id="expenseList"></div>
-      <div class="empty" id="expenseEmpty">
-        <strong>支出はまだありません</strong>
-        メンバーを登録したら、上のフォームから最初の支出を追加してください。
+    <section aria-label="表示レイアウトと全画面">
+      <h3>表示レイアウトと全画面</h3>
+      <p class="desc">
+        「自動」は画面サイズから判定します（iPad Pro は Pro 表示、iPad mini は mini 表示）。
+        表示が合わない場合は「iPad Pro」「iPad mini」で固定できます。選択はこの端末のブラウザ内に保存されます。
+      </p>
+      <div class="layout-modes" role="group" aria-label="表示レイアウト" id="layout-modes">
+        <button type="button" data-layout="auto">自動</button>
+        <button type="button" data-layout="pro">iPad Pro</button>
+        <button type="button" data-layout="mini">iPad mini</button>
       </div>
-      <div class="list-total" id="expenseTotalRow" hidden>
-        <span>合計</span><span class="num" id="expenseTotal">¥0</span>
-      </div>
-    </section>
-  </div>
-
-  <!-- ============ 精算 ============ -->
-  <div id="tab-settle" hidden>
-    <section class="card">
-      <h2>誰が誰にいくら払うか</h2>
-      <p class="sub">送金の回数が少なくなるように自動でまとめています。</p>
-      <div id="transferList"></div>
-      <div class="empty" id="transferEmpty">
-        <strong>精算するものがありません</strong>
-        メンバーと支出を登録すると、ここに送金の組み合わせが表示されます。
-      </div>
-      <button class="btn primary block" id="copyResultBtn" style="margin-top:14px">精算結果をコピーする</button>
-      <p class="note">LINEなどに貼り付けられる文章でコピーします。</p>
-    </section>
-
-    <section class="card">
-      <h2>各自の収支</h2>
-      <p class="sub">収支 ＝ 払った額 − 負担額。プラスは受け取る分、マイナスは支払う分です。</p>
-      <div id="balanceList"></div>
-      <div class="empty" id="balanceEmpty">
-        <strong>まだ計算できません</strong>
-        メンバーを登録してください。
-      </div>
-      <p class="note">割り切れない端数は、対象メンバーの先頭から1円ずつ加算して調整し、合計がぴったり合うようにしています。</p>
-    </section>
-  </div>
-
-  <!-- ============ 設定・同期 ============ -->
-  <div id="tab-settings" hidden>
-    <section class="card">
-      <h2>同期（任意）</h2>
-      <p class="sub">Cloudflare Worker + KV を使うと、スマホとPCなど複数端末で同じデータを共有できます。共有URLを開いた人は設定なしで同期でき、編集は自動でサーバーへ保存されます。未設定の場合はこのブラウザ内だけに保存されます。</p>
-      <label class="field"><span>中継Worker URL</span>
-        <input type="url" id="setWorkerUrl" placeholder="https://xxxx.yourname.workers.dev" autocomplete="off" autocapitalize="off" spellcheck="false">
-      </label>
-      <div class="grid2">
-        <label class="field"><span>ルームID</span>
-          <input type="text" id="setRoomId" placeholder="例：okinawa-2027" autocomplete="off" autocapitalize="off" spellcheck="false">
-        </label>
-        <label class="field"><span>合言葉</span>
-          <input type="password" id="setKey" placeholder="Workerの ACCESS_KEY と同じ値" autocomplete="off">
-        </label>
-      </div>
-      <p class="note" style="margin-top:0">設定はこのブラウザに保存されます。同期が有効な間は、メンバー・支出・グループ名の変更が自動でサーバーへ保存されます（状態は画面上部に表示）。設定を変更した場合は、一度「読み込む」か「保存する」を押すと自動同期が有効になります。</p>
       <div class="btn-row">
-        <button class="btn" id="syncLoadBtn">サーバーから読み込む</button>
-        <button class="btn primary" id="syncSaveBtn">サーバーへ保存する</button>
+        <button type="button" class="pill-btn" data-act="fullscreen" aria-label="全画面表示にする"><span data-icon="expand"></span><span class="fs-label">全画面</span></button>
       </div>
-      <button class="btn primary block" id="shareUrlBtn" style="margin-top:10px">共有URLをコピー</button>
-      <p class="note">共有URLを開いた人は、設定を入力しなくても同じルームに同期できます。URLには合言葉が含まれるため、信頼できる相手にだけ送ってください。</p>
-      <label class="field" id="shareUrlWrap" hidden style="margin-top:12px"><span>共有URL（コピーできない場合は長押しで選択）</span>
-        <input type="text" class="share-url" id="shareUrlText" readonly aria-label="共有URL">
-      </label>
-      <div class="sync-status" id="syncStatus" role="status"></div>
-      <div class="last-sync" id="lastSync">最終同期：まだ同期していません</div>
+      <p class="desc">
+        全画面ボタンでブラウザのバーを隠して表示します（もう一度押すと解除）。
+        ボタンが効かない環境では、Safari の共有メニューから「ホーム画面に追加」して開くと全画面で表示されます。
+      </p>
     </section>
 
-    <section class="card">
-      <h2>Worker側の準備</h2>
-      <p class="sub">同期を使う場合だけ必要です。Cloudflare ダッシュボードで次の手順を行ってください。</p>
-      <ol class="steps">
-        <li>Workers で新しい Worker を作り、下のコードを貼り付けてデプロイします。</li>
-        <li>KV 名前空間を作成し、Worker の設定でバインディング名 <code class="inline">SPLIT_KV</code> として紐付けます。</li>
-        <li>Worker のシークレットに <code class="inline">ACCESS_KEY</code> を登録し、合言葉を設定します。</li>
-        <li>Worker の URL・ルームID・合言葉を上の欄に入力し、「サーバーへ保存する」を押します。以降は自動で同期されます。</li>
-        <li>他の人と共有する場合は「共有URLをコピー」して送ります。相手はURLを開くだけで同期できます。</li>
-      </ol>
-      <label class="field"><span>Worker サンプルコード</span>
-        <textarea class="code" id="workerCode" readonly spellcheck="false" aria-label="Cloudflare Worker サンプルコード"></textarea>
-      </label>
-      <button class="btn block" id="copyWorkerBtn">Workerコードをコピーする</button>
+    <section aria-label="夜間の減光">
+      <h3><span data-icon="moon"></span> 夜間の減光</h3>
+      <div class="dim-modes" role="group" aria-label="減光モード" id="dim-modes">
+        <button type="button" data-mode="auto">自動（22:00〜6:00）</button>
+        <button type="button" data-mode="custom" id="dim-custom-label">カスタム</button>
+        <button type="button" data-mode="always">常時</button>
+        <button type="button" data-mode="never">しない</button>
+      </div>
+      <div class="dim-times" id="dim-times">
+        <label>減光の開始<input type="time" id="dim-start" aria-label="減光の開始時刻" /></label>
+        <span class="tilde" aria-hidden>〜</span>
+        <label>減光の終了<input type="time" id="dim-end" aria-label="減光の終了時刻" /></label>
+      </div>
+      <p class="desc">
+        カスタムでは開始・終了時刻を自由に設定できます（23:00〜7:00 のように日をまたぐ範囲も可能です）。
+        減光中に画面をタップすると、1分間だけ明るくなります（そのタップではリンクに移動しません）。
+      </p>
     </section>
 
-    <section class="card">
-      <h2>データのリセット</h2>
-      <p class="sub">グループ名・メンバー・支出をすべて削除して、空の状態に戻します。同期設定は残り、サーバー側のデータは削除されません（同期設定がある場合、再読み込みするとサーバーのデータが戻ります）。</p>
-      <button class="btn danger block" id="resetBtn">すべてのデータをリセットする</button>
+    <section aria-label="このページについて">
+      <h3>このページについて</h3>
+      <p class="desc">
+        単一のHTMLファイルなので、GitHub Pages などに置いて Safari で開くだけで使えます。
+        天気は Open-Meteo（川口市）を1分ごとに取得します。設定と室温の24時間履歴は
+        開いている端末のブラウザ内に保存されるため、iPad Pro と iPad mini ではそれぞれ設定してください。
+        Safari の共有メニューから「ホーム画面に追加」すると全画面で開けます。
+      </p>
     </section>
   </div>
 </div>
-
-<div id="toast" role="status"></div>
-
-<div class="modal-back" id="modalBack">
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
-    <h3 id="modalTitle">確認</h3>
-    <p id="modalText"></p>
-    <div class="btn-row">
-      <button class="btn" id="modalCancel">キャンセル</button>
-      <button class="btn danger" id="modalOk">実行する</button>
-    </div>
-  </div>
-</div>
-
 <script>
-(function(){
+(function () {
   "use strict";
 
-  var STATE_KEY = "split-bill-state-v1";
-  var SETTINGS_KEY = "split-bill-settings-v1";
-
-  /* ---------------- state ---------------- */
-  function emptyState(){ return { groupName:"", members:[], expenses:[], updatedAt:null }; }
-  function loadJSON(key, fallback){
-    try{
-      var raw = localStorage.getItem(key);
-      if(!raw) return fallback;
-      return JSON.parse(raw);
-    }catch(e){ return fallback; }
-  }
-  function saveJSON(key, value){
-    try{ localStorage.setItem(key, JSON.stringify(value)); }catch(e){ /* storage unavailable */ }
-  }
-
-  function sanitizeState(raw){
-    var s = emptyState();
-    if(!raw || typeof raw !== "object") return s;
-    if(typeof raw.groupName === "string") s.groupName = raw.groupName.slice(0,60);
-    if(Array.isArray(raw.members)){
-      raw.members.forEach(function(m){
-        if(m && typeof m.id === "string" && typeof m.name === "string" && m.name.trim()){
-          s.members.push({ id:m.id, name:m.name.trim().slice(0,30) });
-        }
-      });
-    }
-    var ids = {};
-    s.members.forEach(function(m){ ids[m.id] = true; });
-    if(Array.isArray(raw.expenses)){
-      raw.expenses.forEach(function(e){
-        if(!e || typeof e !== "object") return;
-        var amount = Math.round(Number(e.amount));
-        if(!isFinite(amount) || amount <= 0) return;
-        if(typeof e.payerId !== "string" || !ids[e.payerId]) return;
-        var parts = Array.isArray(e.participantIds)
-          ? e.participantIds.filter(function(id){ return ids[id]; }) : [];
-        if(parts.length === 0) return;
-        s.expenses.push({
-          id: typeof e.id === "string" ? e.id : uid(),
-          title: (typeof e.title === "string" && e.title.trim()) ? e.title.trim().slice(0,80) : "支出",
-          amount: amount,
-          payerId: e.payerId,
-          participantIds: parts,
-          date: (typeof e.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(e.date)) ? e.date : todayStr(),
-          createdAt: Number(e.createdAt) || Date.now()
-        });
-      });
-    }
-    if(typeof raw.updatedAt === "string") s.updatedAt = raw.updatedAt;
-    return s;
-  }
-
-  var state = sanitizeState(loadJSON(STATE_KEY, null));
-  var settings = loadJSON(SETTINGS_KEY, null) || {};
-  settings = {
-    workerUrl: typeof settings.workerUrl === "string" ? settings.workerUrl : "",
-    roomId:    typeof settings.roomId === "string" ? settings.roomId : "",
-    key:       typeof settings.key === "string" ? settings.key : "",
-    lastSyncAt: typeof settings.lastSyncAt === "string" ? settings.lastSyncAt : ""
+  /* ---------- Icons (inline SVG, stroke style) ---------- */
+  var PATHS = {
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    "cloud-sun": '<path d="M12 2v2M4.9 4.9l1.4 1.4M2 12h2M19.1 4.9l-1.4 1.4"/><path d="M8 15a4 4 0 1 1 .6-7.96A5.5 5.5 0 0 1 19 9.5 3.5 3.5 0 0 1 17.5 16H9"/><path d="M8 19h9"/>',
+    cloud: '<path d="M17.5 19a4.5 4.5 0 0 0 .42-8.98 6 6 0 0 0-11.7 1.62A4 4 0 0 0 7 19z"/>',
+    "cloud-fog": '<path d="M17.5 15a4.5 4.5 0 0 0 .42-8.98 6 6 0 0 0-11.7 1.62A4 4 0 0 0 7 15z"/><path d="M5 19h14M7 22h10"/>',
+    drizzle: '<path d="M17.5 15a4.5 4.5 0 0 0 .42-8.98 6 6 0 0 0-11.7 1.62A4 4 0 0 0 7 15z"/><path d="M8 19v.01M12 20v.01M16 19v.01M10 22v.01M14 22v.01"/>',
+    rain: '<path d="M17.5 15a4.5 4.5 0 0 0 .42-8.98 6 6 0 0 0-11.7 1.62A4 4 0 0 0 7 15z"/><path d="M8 19l-1 2M12 19l-1 2M16 19l-1 2"/>',
+    snow: '<path d="M17.5 15a4.5 4.5 0 0 0 .42-8.98 6 6 0 0 0-11.7 1.62A4 4 0 0 0 7 15z"/><path d="M8 19v.01M12 20v.01M16 19v.01M8 22v.01M12 22v.01M16 22v.01"/>',
+    thunder: '<path d="M17.5 15a4.5 4.5 0 0 0 .42-8.98 6 6 0 0 0-11.7 1.62A4 4 0 0 0 7 15z"/><path d="M13 16l-3 5h4l-3 5"/>',
+    droplets: '<path d="M7 16.3c2.2 0 4-1.83 4-4.05 0-1.16-.57-2.26-1.71-3.19S7.29 6.75 7 5.3c-.29 1.45-1.14 2.84-2.29 3.76S3 11.1 3 12.25c0 2.22 1.8 4.05 4 4.05z"/><path d="M12.56 6.6A10.97 10.97 0 0 0 14 3.02c.5 2.5 2 4.9 4 6.5s3 3.5 3 5.5a6.98 6.98 0 0 1-11.91 4.97"/>',
+    wind: '<path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2"/><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/>',
+    gauge: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
+    sunrise: '<path d="M12 2v8"/><path d="m4.9 10.9 1.4 1.4M2 18h2M20 18h2M19.1 10.9l-1.4 1.4"/><path d="M8 18a4 4 0 0 1 8 0"/><path d="M2 22h20"/><path d="m8 6 4-4 4 4"/>',
+    sunset: '<path d="M12 10V2"/><path d="m4.9 10.9 1.4 1.4M2 18h2M20 18h2M19.1 10.9l-1.4 1.4"/><path d="M8 18a4 4 0 0 1 8 0"/><path d="M2 22h20"/><path d="m16 6-4 4-4-4"/>',
+    umbrella: '<path d="M22 12a10.06 10.06 0 0 0-20 0Z"/><path d="M12 12v8a2 2 0 0 0 4 0"/><path d="M12 2v1"/>',
+    pin: '<path d="M20 10c0 4.99-5.54 10.19-7.4 11.79a1 1 0 0 1-1.2 0C9.54 20.19 4 14.99 4 10a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
+    thermo: '<path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/>',
+    external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+    refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+    settings: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+    x: '<path d="M18 6 6 18M6 6l12 12"/>',
+    moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+    expand: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>',
+    shrink: '<path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/>',
+    bulb: '<path d="M15 14c.2-1 .7-1.7 1.5-2.5A5.99 5.99 0 0 0 12 3a6 6 0 0 0-4 10.5c.8.8 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>'
   };
-
-  var editingExpenseId = null;
-  var formParticipantSelection = null; // null = 全員（新規入力時の初期状態）
-
-  /* ---------------- sync state / shared URL ---------------- */
-  function isSyncConfigured(){
-    return !!(settings.workerUrl.trim() && settings.roomId.trim() && settings.key);
+  function icon(name, size) {
+    size = size || 18;
+    return '<svg class="ic" width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (PATHS[name] || PATHS.cloud) + "</svg>";
   }
-  var hadSavedSyncConfig = isSyncConfigured();
+  document.querySelectorAll("[data-icon]").forEach(function (el) {
+    el.innerHTML = icon(el.getAttribute("data-icon"), el.getAttribute("data-icon") === "x" ? 22 : 17);
+  });
 
-  // 共有URL (?worker=...&room=...&key=...) が付いていたら設定に自動反映して保存する
-  var sharedUrlApplied = false;
-  var sharedUrlIncomplete = false;
-  try{
-    var params = new URLSearchParams(window.location.search);
-    var pWorker = params.get("worker");
-    var pRoom = params.get("room");
-    var pKey = params.get("key");
-    if(pWorker || pRoom || pKey){
-      if(pWorker) settings.workerUrl = pWorker.trim();
-      if(pRoom) settings.roomId = pRoom.trim();
-      if(pKey) settings.key = pKey;
-      saveJSON(SETTINGS_KEY, settings);
-      sharedUrlApplied = isSyncConfigured();
-      sharedUrlIncomplete = !sharedUrlApplied;
+  function weatherIconName(code) {
+    if (code === 0 || code === 1) return "sun";
+    if (code === 2) return "cloud-sun";
+    if (code === 3) return "cloud";
+    if (code === 45 || code === 48) return "cloud-fog";
+    if (code >= 51 && code <= 57) return "drizzle";
+    if ((code >= 61 && code <= 67) || (code >= 80 && code <= 82)) return "rain";
+    if ((code >= 71 && code <= 77) || code === 85 || code === 86) return "snow";
+    if (code >= 95) return "thunder";
+    return "cloud";
+  }
+  function weatherLabel(code) {
+    if (code === 0) return "快晴";
+    if (code === 1) return "晴れ";
+    if (code === 2) return "晴れ時々くもり";
+    if (code === 3) return "くもり";
+    if (code === 45 || code === 48) return "霧";
+    if (code >= 51 && code <= 57) return "霧雨";
+    if (code >= 61 && code <= 67) return "雨";
+    if (code >= 71 && code <= 77) return "雪";
+    if (code >= 80 && code <= 82) return "にわか雨";
+    if (code === 85 || code === 86) return "にわか雪";
+    if (code >= 95) return "雷雨";
+    return "—";
+  }
+
+  /* ---------- Settings (this device's browser only) ---------- */
+  var SETTINGS_KEY = "ipad-dashboard-settings-v1";
+  var HISTORY_KEY = "ipad-dashboard-room-history-v2";
+  var LEGACY_HISTORY_KEY = "ipad-dashboard-room-history-v1";
+  var settings = { relayUrl: "", controlKey: "", deviceSource: "meter", layoutMode: "auto", dimMode: "auto", dimStart: "22:00", dimEnd: "06:00" };
+  try {
+    var saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "null");
+    if (saved && typeof saved === "object") {
+      if (typeof saved.relayUrl === "string") settings.relayUrl = saved.relayUrl;
+      if (typeof saved.controlKey === "string") settings.controlKey = saved.controlKey;
+      if (saved.deviceSource === "meter" || saved.deviceSource === "hub2") settings.deviceSource = saved.deviceSource;
+      if (["auto", "pro", "mini"].indexOf(saved.layoutMode) >= 0) settings.layoutMode = saved.layoutMode;
+      if (["auto", "custom", "always", "never"].indexOf(saved.dimMode) >= 0) settings.dimMode = saved.dimMode;
+      if (/^\d{2}:\d{2}$/.test(saved.dimStart || "")) settings.dimStart = saved.dimStart;
+      if (/^\d{2}:\d{2}$/.test(saved.dimEnd || "")) settings.dimEnd = saved.dimEnd;
     }
-  }catch(e){ /* URLパラメータが読めない環境では従来通り */ }
+  } catch (e) { /* storage unavailable: run with defaults */ }
+  function saveSettings() {
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {}
+  }
 
-  var syncActive = false;        // 自動同期が有効か（共有URL・保存済み設定・手動同期で有効化）
-  var activeConfigKey = "";      // 自動同期を有効化した時点の設定
-  var syncInFlight = null;       // "load" | "save" | null
-  var syncSaveTimer = null;
-  var syncSaveQueued = false;
-  var syncDirty = false;         // サーバーへ未保存の変更があるか
-  var dataVersion = 0;           // ローカル編集の世代（読み込み中の編集検知用）
-  var lastLoadStartedAt = 0;
-  var syncUi = isSyncConfigured()
-    ? { kind:"on", text:"同期設定あり" }
-    : { kind:"local", text:"ローカル保存" };
+  /* 24h history is kept per source so meter and Hub 2 readings never mix.
+     The old single history (v1) was meter-only, so it migrates to "meter". */
+  var histories = { meter: [], hub2: [] };
+  function cleanHistory(h) {
+    return Array.isArray(h) ? h.filter(function (p) { return p && isFinite(p.t) && isFinite(p.temp); }) : [];
+  }
+  try {
+    var h2 = JSON.parse(localStorage.getItem(HISTORY_KEY) || "null");
+    if (h2 && typeof h2 === "object") {
+      histories.meter = cleanHistory(h2.meter);
+      histories.hub2 = cleanHistory(h2.hub2);
+    } else {
+      histories.meter = cleanHistory(JSON.parse(localStorage.getItem(LEGACY_HISTORY_KEY) || "[]"));
+    }
+  } catch (e) {}
+  function saveHistory(source) {
+    var cutoff = Date.now() - 48 * 3600 * 1000;
+    histories[source] = histories[source].filter(function (p) { return p.t >= cutoff; }).slice(-3000);
+    try { localStorage.setItem(HISTORY_KEY, JSON.stringify(histories)); } catch (e) {}
+  }
+  function deviceLabel(source) { return source === "hub2" ? "ハブ2" : "温湿度計"; }
 
-  /* ---------------- helpers ---------------- */
-  function $(id){ return document.getElementById(id); }
-  function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,9); }
-  function yen(n){ return "¥" + Math.round(n).toLocaleString("ja-JP"); }
-  function esc(s){
-    return String(s).replace(/[&<>"']/g, function(c){
-      return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];
+  /* ---------- Tokyo clock ---------- */
+  var WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
+  var tokyoFormat = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Tokyo", hourCycle: "h23",
+    year: "numeric", month: "numeric", day: "numeric",
+    hour: "numeric", minute: "numeric", second: "numeric", weekday: "short"
+  });
+  function tokyoTime(date) {
+    var parts = {};
+    tokyoFormat.formatToParts(date).forEach(function (p) { parts[p.type] = p.value; });
+    var wi = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(parts.weekday);
+    return {
+      year: Number(parts.year), month: Number(parts.month), day: Number(parts.day),
+      weekday: WEEKDAYS[Math.max(wi, 0)],
+      hour: Number(parts.hour) % 24, minute: Number(parts.minute), second: Number(parts.second)
+    };
+  }
+  function fmtClock(ms) {
+    var t = tokyoTime(new Date(ms));
+    return t.hour + ":" + String(t.minute).padStart(2, "0");
+  }
+
+  var el = function (id) { return document.getElementById(id); };
+  var wakeUntil = 0;
+  var settingsOpen = false;
+  var controlsOpen = false;
+
+  function inDimWindow(start, end, t) {
+    var toMin = function (s) { var a = s.split(":"); return Number(a[0]) * 60 + Number(a[1]); };
+    var now = t.hour * 60 + t.minute, s = toMin(start), e = toMin(end);
+    return s < e ? (now >= s && now < e) : (now >= s || now < e);
+  }
+  function isDimmed(now) {
+    if (settingsOpen || controlsOpen || now.getTime() <= wakeUntil) return false;
+    var t = tokyoTime(now);
+    if (settings.dimMode === "always") return true;
+    if (settings.dimMode === "auto") return inDimWindow("22:00", "06:00", t);
+    if (settings.dimMode === "custom") return inDimWindow(settings.dimStart, settings.dimEnd, t);
+    return false;
+  }
+  /* ---------- Garbage collection (Kawaguchi 4-chome, area 2) ----------
+     General/hazardous Tue+Fri, plastic Wed, bottles/cans 1st+3rd Mon,
+     metal/paper cartons 2nd+4th Tue, PET bottles/textiles 2nd+4th Mon.
+     "Nth weekday" = ceil(day-of-month / 7).
+     Year-end/New Year rule, derived from Kawaguchi City's official
+     notices for 2023-24 through 2026-27 (checked 2026-12-30):
+       - Jan 1-3: no collection at all.
+       - General/hazardous: collected through Dec 31 on its weekday.
+       - Plastic and resources (bottles/cans, metal/paper, PET/textiles):
+         no collection from Dec 28 to Jan 3.
+     The city publishes the exact dates each December; a yearly check
+     compares the notice against this rule and reports any deviation.
+     Other exception days are not handled (noted next to the display). */
+  function garbageItems(utcDate) {
+    var month = utcDate.getUTCMonth() + 1;
+    var day = utcDate.getUTCDate();
+    if (month === 1 && day <= 3) return [];
+    var dow = utcDate.getUTCDay();
+    var nth = Math.ceil(day / 7);
+    var lateDec = month === 12 && day >= 28;
+    var items = [];
+    if (dow === 2 || dow === 5) items.push("一般ごみ・有害ごみ");
+    if (dow === 3 && !lateDec) items.push("プラスチック製容器包装");
+    if (!lateDec) {
+      if (dow === 1 && (nth === 1 || nth === 3)) items.push("びん・飲料かん");
+      if (dow === 2 && (nth === 2 || nth === 4)) items.push("金属類・紙パック");
+      if (dow === 1 && (nth === 2 || nth === 4)) items.push("ペットボトル・繊維類");
+    }
+    return items;
+  }
+  var garbageKey = "";
+  function renderGarbage(t) {
+    var key = t.year + "-" + t.month + "-" + t.day;
+    if (key === garbageKey) return;
+    garbageKey = key;
+    var base = Date.UTC(t.year, t.month - 1, t.day);
+    var html = "";
+    for (var offset = 0; offset <= 1; offset++) {
+      var d = new Date(base + offset * 86400000);
+      var items = garbageItems(d);
+      html += '<span class="g-chip"><span class="g-when">' +
+        (offset === 0 ? "今日" : "明日") + " " + (d.getUTCMonth() + 1) + "/" + d.getUTCDate() +
+        "（" + WEEKDAYS[d.getUTCDay()] + "）</span>" +
+        (items.length
+          ? "<strong>" + items.join("、") + "</strong>"
+          : '<strong class="none">収集なし</strong>') +
+        "</span>";
+    }
+    html += '<span class="garbage-note">ゴミ収集（川口4丁目・地区2）／年末年始は規則ベース・その他の例外日は未対応</span>';
+    el("garbage").innerHTML = html;
+  }
+  function tickClock() {
+    var now = new Date();
+    var t = tokyoTime(now);
+    el("date").textContent = t.month + "月" + t.day + "日（" + t.weekday + "）";
+    el("clock-hm").innerHTML = t.hour + '<span class="colon">:</span>' + String(t.minute).padStart(2, "0");
+    el("clock-sec").textContent = String(t.second).padStart(2, "0");
+    el("clock").setAttribute("aria-label", "現在時刻 " + t.hour + "時" + t.minute + "分");
+    renderGarbage(t);
+    el("dimwrap").classList.toggle("dimmed", isDimmed(now));
+  }
+
+  /* While dimmed, a tap only wakes the display for a minute; it must not
+     follow the weather / SwitchBot links or press buttons. */
+  document.addEventListener("click", function (e) {
+    if (isDimmed(new Date())) {
+      e.preventDefault();
+      e.stopPropagation();
+      wakeUntil = Date.now() + 60 * 1000;
+      tickClock();
+    }
+  }, true);
+
+  /* ---------- Weather (Open-Meteo, Kawaguchi) ---------- */
+  var WEATHER_URL =
+    "https://api.open-meteo.com/v1/forecast?latitude=35.807&longitude=139.724" +
+    "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl,precipitation" +
+    "&hourly=temperature_2m,precipitation_probability,precipitation,weather_code" +
+    "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset,uv_index_max" +
+    "&timezone=Asia%2FTokyo&forecast_days=8";
+  var weather = null;
+  var weatherError = null;
+  var weatherAsOf = null;
+
+  var WIND_DIRS = ["北","北北東","北東","東北東","東","東南東","南東","南南東","南","南南西","南西","西南西","西","西北西","北西","北北西"];
+  function windDir(deg) { return deg == null ? "" : WIND_DIRS[Math.round(deg / 22.5) % 16]; }
+  function uvLabel(uv) {
+    if (uv < 3) return "弱い";
+    if (uv < 6) return "中程度";
+    if (uv < 8) return "強い";
+    if (uv < 11) return "非常に強い";
+    return "極端に強い";
+  }
+  function upcomingHours(count) {
+    if (!weather) return [];
+    var curHour = weather.current.time.slice(0, 13);
+    var start = 0;
+    for (var i = 0; i < weather.hourly.time.length; i++) {
+      if (weather.hourly.time[i].slice(0, 13) >= curHour) { start = i; break; }
+    }
+    var out = [];
+    for (var j = start; j < Math.min(start + count, weather.hourly.time.length); j++) {
+      out.push({
+        time: weather.hourly.time[j],
+        temperature: weather.hourly.temperature_2m[j],
+        code: weather.hourly.weather_code[j],
+        pop: weather.hourly.precipitation_probability[j],
+        mm: weather.hourly.precipitation[j]
+      });
+    }
+    return out;
+  }
+  function hourLabel(time) { return Number(time.slice(11, 13)) + "時"; }
+
+  function renderWeather() {
+    var body = el("weather-body"), week = el("week"), grid = el("details-grid"), note = el("details-note");
+    if (!weather) {
+      body.innerHTML = '<p class="loading">' + (weatherError || "天気を取得中…") + "</p>";
+      week.hidden = true;
+      grid.innerHTML = "";
+      note.textContent = "";
+      el("hourly-body").innerHTML = '<p class="hourly-empty">' + (weatherError || "天気を取得中…") + "</p>";
+      return;
+    }
+    var c = weather.current, d = weather.daily;
+    var today = {
+      code: d.weather_code[0], max: d.temperature_2m_max[0], min: d.temperature_2m_min[0],
+      pop: d.precipitation_probability_max[0], precipSum: d.precipitation_sum[0],
+      sunrise: d.sunrise[0], sunset: d.sunset[0], uv: d.uv_index_max[0]
+    };
+    var hours = upcomingHours(12);
+    var wet = hours.filter(function (h) { return (h.pop || 0) >= 50; });
+    var umbrella;
+    if (wet.length) {
+      umbrella = wet[0] === wet[wet.length - 1]
+        ? hourLabel(wet[0].time) + "ごろ傘が必要です"
+        : hourLabel(wet[0].time) + "〜" + hourLabel(wet[wet.length - 1].time) + "ごろ傘が必要です";
+    } else {
+      umbrella = hours.some(function (h) { return (h.pop || 0) >= 30; }) ? "傘があると安心です" : "傘は必要なさそうです";
+    }
+
+    body.innerHTML =
+      '<div class="w-now">' +
+        '<span class="wic">' + icon(weatherIconName(c.weather_code), 56) + "</span>" +
+        '<p class="temp w-temp"><span>' + Math.round(c.temperature_2m) + '</span><span class="unit">℃</span></p>' +
+        '<div class="w-cond"><p class="label">' + weatherLabel(c.weather_code) + "</p>" +
+        '<p class="feels">体感 ' + Math.round(c.apparent_temperature) + "℃</p></div>" +
+      "</div>" +
+      '<p class="w-today">今日 <span class="hi">' + Math.round(today.max) + '℃</span><span style="color:var(--dim)"> / </span><span class="lo">' + Math.round(today.min) + "℃</span>" +
+        (today.pop != null ? '<span class="pop">降水確率 ' + today.pop + "%</span>" : "") + "</p>" +
+      '<div class="w-sub">' +
+        "<span>" + icon("droplets") + "湿度 " + Math.round(c.relative_humidity_2m) + "%</span>" +
+        "<span>" + icon("wind") + "風 " + windDir(c.wind_direction_10m) + " " + c.wind_speed_10m.toFixed(1) + " km/h</span>" +
+      "</div>" +
+      '<p class="umbrella">' + icon("umbrella") + umbrella + "</p>" +
+      (weatherError ? '<p class="err" style="margin-top:8px">' + weatherError + "</p>" : "");
+
+    var weekHtml = "<ol>";
+    for (var i = 1; i <= 6 && i < d.time.length; i++) {
+      var dow = tokyoTime(new Date(d.time[i] + "T12:00:00+09:00")).weekday;
+      weekHtml += "<li>" +
+        '<span class="dow">' + (i === 1 ? "明日" : dow + "曜") + "</span>" +
+        icon(weatherIconName(d.weather_code[i]), 22) +
+        '<span class="hl"><span class="hi">' + Math.round(d.temperature_2m_max[i]) + '°</span><span class="sep">/</span><span class="lo">' + Math.round(d.temperature_2m_min[i]) + "°</span></span>" +
+        '<span class="pop">' + (d.precipitation_probability_max[i] != null ? d.precipitation_probability_max[i] + "%" : "—") + "</span>" +
+      "</li>";
+    }
+    week.innerHTML = weekHtml + "</ol>";
+    week.hidden = false;
+
+    var cells = [
+      ["sunrise", "日の出", today.sunrise ? today.sunrise.slice(11, 16) : "—"],
+      ["sunset", "日の入り", today.sunset ? today.sunset.slice(11, 16) : "—"],
+      ["sun", "紫外線（最大）", today.uv != null ? today.uv.toFixed(1) + "・" + uvLabel(today.uv) : "—"],
+      ["rain", "降水量（今日）", today.precipSum != null ? today.precipSum.toFixed(1) + "mm" : "—"],
+      ["wind", "風", windDir(c.wind_direction_10m) + " " + c.wind_speed_10m.toFixed(1) + " km/h"],
+      ["gauge", "気圧", c.pressure_msl != null ? Math.round(c.pressure_msl) + " hPa" : "—"]
+    ];
+    grid.innerHTML = cells.map(function (cell) {
+      return '<div class="cell"><p class="lab">' + icon(cell[0]) + cell[1] + '</p><p class="val">' + cell[2] + "</p></div>";
+    }).join("");
+    var next12 = hours.reduce(function (s, h) { return s + (h.mm || 0); }, 0);
+    note.textContent = "これから12時間の降水量は約" + next12.toFixed(1) + "mm" +
+      (c.wind_gusts_10m != null ? " ・ 突風 " + c.wind_gusts_10m.toFixed(0) + " km/h" : "");
+
+    var hoursHtml = '<ol class="hours">';
+    hours.forEach(function (h, idx) {
+      hoursHtml += "<li>" +
+        '<span class="hh' + (idx === 0 ? " now" : "") + '">' + (idx === 0 ? "今" : hourLabel(h.time)) + "</span>" +
+        icon(weatherIconName(h.code), 24) +
+        '<span class="ht">' + Math.round(h.temperature) + "℃</span>" +
+        '<span class="bar" aria-hidden="true"><i style="height:' + (h.pop || 0) + '%"></i></span>' +
+        '<span class="hp">' + (h.pop != null ? h.pop + "%" : "—") + "</span>" +
+        '<span class="hm">' + (h.mm != null ? h.mm.toFixed(1) + "mm" : "—") + "</span>" +
+      "</li>";
+    });
+    el("hourly-body").innerHTML = hoursHtml + '</ol><p class="hourly-note">棒グラフは降水確率、下段は降水量</p>';
+
+    var asOf = weatherAsOf ? fmtClock(weatherAsOf) + " 更新 ・ Open-Meteo" : "Open-Meteo";
+    el("hourly-asof").textContent = asOf;
+    el("clock-asof").textContent = asOf;
+  }
+
+  function fetchWeather() {
+    return fetch(WEATHER_URL, { cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (data) {
+        weather = data;
+        weatherError = null;
+        weatherAsOf = Date.now();
+        renderWeather();
+      })
+      .catch(function () {
+        weatherError = weather
+          ? "天気を更新できませんでした（前回の値を表示中）。"
+          : "天気を取得できませんでした。更新ボタンで再試行してください。";
+        renderWeather();
+      });
+  }
+
+  /* ---------- Room (SwitchBot via relay endpoint) ---------- */
+  var room = null;        // { temperature, humidity, battery, deviceName, asOf }
+  var roomError = null;
+  var roomLoading = false;
+
+  function chartHtml() {
+    var cutoff = Date.now() - 24 * 3600 * 1000;
+    var pts = histories[settings.deviceSource].filter(function (p) { return p.t >= cutoff; });
+    if (pts.length < 3) {
+      return '<p style="margin-top:14px;color:var(--dim)">24時間グラフはデータ蓄積中です（表示中は1分ごとに記録します）。</p>';
+    }
+    var first = pts[0], last = pts[pts.length - 1];
+    var spanMs = last.t - first.t;
+    var spanHours = spanMs / 3600000;
+    var accumulating = spanHours < 23;
+    var windowMs = Math.min(24 * 3600 * 1000, Math.max(spanMs, 10 * 60 * 1000));
+    var startMs = last.t - windowMs;
+    var stride = Math.max(1, Math.ceil(pts.length / 240));
+    var sampled = pts.filter(function (_, i) { return i % stride === 0 || i === pts.length - 1; });
+    var temps = sampled.map(function (p) { return p.temp; });
+    var hums = sampled.filter(function (p) { return p.hum != null; }).map(function (p) { return p.hum; });
+    var tMin = Math.min.apply(null, temps), tMax = Math.max.apply(null, temps);
+    var hMin = hums.length ? Math.min.apply(null, hums) : null;
+    var hMax = hums.length ? Math.max.apply(null, hums) : null;
+    var W = 260, H = 88;
+    function line(get, min, max) {
+      var range = Math.max(max - min, 1), d = "", pen = false;
+      sampled.forEach(function (p) {
+        var v = get(p);
+        if (v == null) { pen = false; return; }
+        var x = ((p.t - startMs) / (last.t - startMs)) * W;
+        var y = H - 5 - ((v - min) / range) * (H - 10);
+        d += (pen ? "L" : "M") + x.toFixed(1) + "," + y.toFixed(1) + " ";
+        pen = true;
+      });
+      return d.trim();
+    }
+    var spanLabel = spanHours < 1
+      ? "約" + Math.max(1, Math.round(spanHours * 60)) + "分"
+      : "約" + (spanHours < 10 ? spanHours.toFixed(1) : Math.round(spanHours)) + "時間";
+    return '<figure class="chart">' +
+      '<svg viewBox="0 0 ' + W + " " + H + '" preserveAspectRatio="none" role="img" aria-label="直近24時間の室温と湿度">' +
+        '<line x1="0" y1="' + (H - 1) + '" x2="' + W + '" y2="' + (H - 1) + '" stroke="var(--border)" stroke-width="1" vector-effect="non-scaling-stroke"/>' +
+        (hMin != null ? '<path d="' + line(function (p) { return p.hum; }, hMin, hMax) + '" fill="none" stroke="var(--sky)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>' : "") +
+        '<path d="' + line(function (p) { return p.temp; }, tMin, tMax) + '" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>' +
+      "</svg>" +
+      "<figcaption>" +
+        '<span class="legend"><span><span class="dot-a">●</span> 室温 ' + tMin.toFixed(1) + "–" + tMax.toFixed(1) + "℃</span>" +
+        (hMin != null ? '<span><span class="dot-s">●</span> 湿度 ' + Math.round(hMin) + "–" + Math.round(hMax) + "%</span>" : "") + "</span>" +
+        '<span class="axis"><span>' + (accumulating ? spanLabel + "前" : "24時間前") + "</span>" +
+        (accumulating ? "<span>蓄積中</span>" : "") + "<span>今</span></span>" +
+      "</figcaption></figure>";
+  }
+
+  function renderRoom() {
+    var body = el("room-body");
+    el("room-device").textContent = "・" + deviceLabel(settings.deviceSource);
+    if (!settings.relayUrl) {
+      body.innerHTML =
+        '<div class="unconnected"><p class="big">未接続</p>' +
+        "<p>中継エンドポイントを設定すると、リビングの温度と湿度がここに表示されます。</p>" +
+        '<button type="button" class="pill-btn primary" data-act="settings">接続を設定する</button></div>';
+      el("room-asof").textContent = "";
+      return;
+    }
+    if (room) {
+      body.innerHTML =
+        '<p class="temp r-temp"><span>' + room.temperature.toFixed(1) + '</span><span class="unit">℃</span></p>' +
+        '<p class="r-hum">' + icon("droplets", 20) + (room.humidity != null ? Math.round(room.humidity) + "%" : "—") +
+        '<span class="lab">湿度</span></p>' +
+        chartHtml() +
+        (roomError ? '<p class="err" style="margin-top:6px">' + roomError + "</p>" : "");
+      el("room-asof").textContent = fmtClock(room.asOf) + " 時点" +
+        (room.battery != null ? " ・ 電池 " + room.battery + "%" : "");
+      return;
+    }
+    body.innerHTML =
+      '<div class="unconnected"><p class="big">' + (roomLoading ? "取得中…" : "取得できません") + "</p>" +
+      "<p>" + (roomError || "中継エンドポイントから読み取っています。") + "</p>" +
+      '<button type="button" class="pill-btn" data-act="settings">接続設定を確認</button></div>';
+    el("room-asof").textContent = "";
+  }
+
+  var roomRequestSeq = 0;
+  function relayRequestUrl() {
+    var url = settings.relayUrl, hash = "";
+    var hashAt = url.indexOf("#");
+    if (hashAt >= 0) { hash = url.slice(hashAt); url = url.slice(0, hashAt); }
+    var qAt = url.indexOf("?");
+    if (qAt >= 0) {
+      var params = url.slice(qAt + 1).split("&").filter(function (kv) {
+        return kv && kv.split("=")[0] !== "device";
+      });
+      url = url.slice(0, qAt) + (params.length ? "?" + params.join("&") : "");
+    }
+    return url + (url.indexOf("?") >= 0 ? "&" : "?") + "device=" + settings.deviceSource + hash;
+  }
+  function fetchRoom() {
+    if (!settings.relayUrl) { renderRoom(); return Promise.resolve(false); }
+    var source = settings.deviceSource;
+    var seq = ++roomRequestSeq;
+    roomLoading = true;
+    if (!room) renderRoom();
+    return fetch(relayRequestUrl(), { cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(function (data) {
+        if (seq !== roomRequestSeq) return false; /* superseded by a source switch */
+        var b = (data && data.body) || data || {};
+        var temp = Number(b.temperature);
+        if (!isFinite(temp)) throw new Error("temperature がありません");
+        room = {
+          temperature: temp,
+          humidity: isFinite(Number(b.humidity)) && b.humidity != null ? Number(b.humidity) : null,
+          battery: isFinite(Number(b.battery)) && b.battery != null ? Number(b.battery) : null,
+          deviceName: typeof b.deviceName === "string" ? b.deviceName : null,
+          asOf: Date.now()
+        };
+        roomError = null;
+        var hist = histories[source];
+        var lastPt = hist[hist.length - 1];
+        if (!lastPt || room.asOf - lastPt.t >= 50 * 1000) {
+          hist.push({ t: room.asOf, temp: room.temperature, hum: room.humidity });
+          saveHistory(source);
+        }
+        roomLoading = false;
+        renderRoom();
+        return true;
+      })
+      .catch(function (err) {
+        if (seq !== roomRequestSeq) return false;
+        roomLoading = false;
+        roomError = room
+          ? "中継エンドポイントから更新できませんでした（前回の値を表示中）。"
+          : "中継エンドポイントから取得できませんでした（" + (err && err.message ? err.message : "通信エラー") + "）。URLと中継側の応答を確認してください。";
+        renderRoom();
+        return false;
+      });
+  }
+
+  /* ---------- SwitchBot app link fallback notice ---------- */
+  var appLinkTimer = null;
+  el("switchbot-link").addEventListener("click", function () {
+    el("app-notice").style.display = "none";
+    clearTimeout(appLinkTimer);
+    var gone = false;
+    var mark = function () { gone = true; };
+    document.addEventListener("visibilitychange", mark, { once: true });
+    window.addEventListener("pagehide", mark, { once: true });
+    window.addEventListener("blur", mark, { once: true });
+    appLinkTimer = setTimeout(function () {
+      if (!gone && !document.hidden) el("app-notice").style.display = "block";
+    }, 2500);
+  });
+
+  /* ---------- SwitchBot controls (lights + air conditioner) ----------
+     POST {relay}/control with header X-Control-Key and JSON
+     {"target":"living","command":"on"}; the relay answers {"ok":true}.
+     Without a control key (or relay URL) nothing is sent. */
+  var CONTROL_TARGETS = [
+    ["living", "リビング照明"], ["ceiling15", "シーリング15"],
+    ["ceiling69", "シーリング69"], ["floor", "フロアライト"],
+    ["kitchenFront", "キッチン手前"], ["kitchenBack", "キッチン奥"],
+    ["washroom", "洗面所"], ["sink", "シンク上"],
+    ["toilet", "トイレ"], ["wic", "WIC"],
+    ["ac", "エアコン"]
+  ];
+  function controlLabel(target) {
+    for (var i = 0; i < CONTROL_TARGETS.length; i++) {
+      if (CONTROL_TARGETS[i][0] === target) return CONTROL_TARGETS[i][1];
+    }
+    return target;
+  }
+  function setControlStatus(msg, isError) {
+    var s = el("ctl-status");
+    s.textContent = msg || "";
+    s.classList.toggle("err", !!isError);
+  }
+  el("ctl-grid").innerHTML = CONTROL_TARGETS.map(function (t) {
+    return '<div class="ctl-item"><span class="ctl-name">' +
+      icon(t[0] === "ac" ? "wind" : "bulb", 20) + t[1] + "</span>" +
+      '<span class="ctl-pair">' +
+      '<button type="button" data-target="' + t[0] + '" data-command="on" aria-label="' + t[1] + 'をオンにする">オン</button>' +
+      '<button type="button" data-target="' + t[0] + '" data-command="off" aria-label="' + t[1] + 'をオフにする">オフ</button>' +
+      "</span></div>";
+  }).join("");
+  function controlUrl() {
+    try {
+      var u = new URL(settings.relayUrl);
+      u.search = "";
+      u.hash = "";
+      /* Normalize in a local variable first: assigning an empty pathname
+         to a URL reads back as "/", so appending "/control" to it would
+         produce "//control" when the relay URL ends with a slash. */
+      var base = u.pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "");
+      if (!/\/control$/.test(base)) base += "/control";
+      u.pathname = base;
+      return u.toString();
+    } catch (e) {
+      var raw = settings.relayUrl.replace(/[?#].*$/, "")
+        .replace(/([^:])\/{2,}/g, "$1/").replace(/\/+$/, "");
+      return /\/control$/.test(raw) ? raw : raw + "/control";
+    }
+  }
+  function sendControl(btn) {
+    var target = btn.getAttribute("data-target");
+    var command = btn.getAttribute("data-command");
+    var label = controlLabel(target);
+    var action = command === "on" ? "オン" : "オフ";
+    if (!settings.relayUrl) {
+      setControlStatus("中継エンドポイントURLが未設定です。設定画面で登録してください。", true);
+      return;
+    }
+    if (!settings.controlKey) {
+      setControlStatus("操作キー（合言葉）が未入力のため送信しません。設定画面で操作キーを入力してください。", true);
+      return;
+    }
+    var pair = btn.parentNode.querySelectorAll("button");
+    var original = btn.textContent;
+    pair.forEach(function (b) { b.disabled = true; });
+    btn.textContent = "送信中…";
+    setControlStatus(label + "を" + action + "にしています…", false);
+    fetch(controlUrl(), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Control-Key": settings.controlKey
+      },
+      body: JSON.stringify({ target: target, command: command })
+    })
+      .then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (data) {
+          if (r.ok && data && data.ok === true) return;
+          /* Surface the relay's / SwitchBot's own statusCode and message
+             verbatim so failures can be told apart (e.g. device offline
+             vs. a rejected command). A 401 means the control key did not
+             match, which is the one case worth naming directly. */
+          var detail;
+          if (r.status === 401) {
+            detail = "操作キーが一致しません（HTTP 401）。設定の操作キーと中継Workerの CONTROL_KEY が同じ文字列か確認してください";
+          } else if (data && data.statusCode != null) {
+            detail = "statusCode " + data.statusCode +
+              (data.message ? ": " + data.message : "");
+          } else if (data && (data.message || data.error)) {
+            detail = "HTTP " + r.status + ": " + (data.message || data.error);
+          } else {
+            detail = "HTTP " + r.status;
+          }
+          throw new Error(detail);
+        });
+      })
+      .then(function () {
+        setControlStatus(label + "を" + action + "にしました。", false);
+        btn.classList.add("sent");
+        setTimeout(function () { btn.classList.remove("sent"); }, 1500);
+      })
+      .catch(function (err) {
+        setControlStatus(label + "を" + action + "にできませんでした（" +
+          (err && err.message ? err.message : "通信エラー") + "）。", true);
+      })
+      .then(function () {
+        pair.forEach(function (b) { b.disabled = false; });
+        btn.textContent = original;
+      });
+  }
+  el("ctl-grid").addEventListener("click", function (e) {
+    var btn = e.target.closest ? e.target.closest("button[data-target]") : null;
+    if (btn && !btn.disabled) sendControl(btn);
+  });
+  function openControls() {
+    controlsOpen = true;
+    if (!settings.relayUrl) {
+      setControlStatus("中継エンドポイントURLが未設定です。設定画面で登録してください。", true);
+    } else if (!settings.controlKey) {
+      setControlStatus("操作キー（合言葉）が未入力です。設定画面で入力すると操作できます。", true);
+    } else if (!el("ctl-status").textContent) {
+      setControlStatus("オン／オフを押すと、その照明・エアコンに送信します。", false);
+    }
+    el("controls").classList.add("open");
+    tickClock();
+  }
+  function closeControls() {
+    controlsOpen = false;
+    el("controls").classList.remove("open");
+    tickClock();
+  }
+  el("controls-close").addEventListener("click", closeControls);
+  el("controls").addEventListener("click", function (e) {
+    if (e.target === el("controls")) closeControls();
+  });
+  el("controls-settings").addEventListener("click", function () {
+    closeControls();
+    openSettings();
+  });
+
+  /* ---------- Settings UI ---------- */
+  function notice(msg) {
+    var n = el("notice");
+    n.textContent = msg || "";
+    n.classList.toggle("show", !!msg);
+  }
+  function renderDimSettings() {
+    document.querySelectorAll("#dim-modes button").forEach(function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-mode") === settings.dimMode ? "true" : "false");
+    });
+    el("dim-custom-label").textContent = "カスタム（" + settings.dimStart + "〜" + settings.dimEnd + "）";
+    el("dim-times").classList.toggle("show", settings.dimMode === "custom");
+    el("dim-start").value = settings.dimStart;
+    el("dim-end").value = settings.dimEnd;
+  }
+  function renderDeviceSettings() {
+    document.querySelectorAll("#device-modes button").forEach(function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-device") === settings.deviceSource ? "true" : "false");
     });
   }
-  function todayStr(){
-    var d = new Date();
-    var m = String(d.getMonth()+1).padStart(2,"0");
-    var day = String(d.getDate()).padStart(2,"0");
-    return d.getFullYear() + "-" + m + "-" + day;
+  /* ---------- Layout (auto / iPad Pro / iPad mini) ----------
+     Auto keys off width AND height: mini only when both are mini-sized
+     (1133x744 landscape), so an iPad Pro (1194x834) keeps the Pro layout
+     even when Safari toolbars shrink the visible height. Keep in sync with
+     the early script in <head>. */
+  function effectiveLayout() {
+    if (settings.layoutMode === "pro" || settings.layoutMode === "mini") return settings.layoutMode;
+    var w = window.innerWidth, h = window.innerHeight;
+    if (w <= 699) return "stack";
+    if (w > h && w <= 1160 && h <= 780) return "mini";
+    if (w > h && w >= 900) return "pro";
+    return "stack";
   }
-  function formatDate(str){
-    var p = str.split("-");
-    if(p.length !== 3) return str;
-    var d = new Date(Number(p[0]), Number(p[1])-1, Number(p[2]));
-    var wk = ["日","月","火","水","木","金","土"][d.getDay()];
-    return Number(p[1]) + "/" + Number(p[2]) + "（" + wk + "）";
+  function applyLayout() {
+    var eff = effectiveLayout(), root = document.documentElement;
+    ["layout-pro", "layout-mini", "layout-stack"].forEach(function (c) {
+      root.classList.toggle(c, c === "layout-" + eff);
+    });
   }
-  function memberById(id){
-    for(var i=0;i<state.members.length;i++) if(state.members[i].id === id) return state.members[i];
-    return null;
+  function renderLayoutSettings() {
+    document.querySelectorAll("#layout-modes button").forEach(function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-layout") === settings.layoutMode ? "true" : "false");
+    });
   }
-  function memberName(id){ var m = memberById(id); return m ? m.name : "（削除済み）"; }
+  document.querySelectorAll("#layout-modes button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      settings.layoutMode = b.getAttribute("data-layout");
+      saveSettings();
+      renderLayoutSettings();
+      applyLayout();
+      notice(settings.layoutMode === "auto"
+        ? "レイアウトを自動判定に戻しました。"
+        : "レイアウトを " + (settings.layoutMode === "pro" ? "iPad Pro" : "iPad mini") + " 表示に固定しました。");
+    });
+  });
+  window.addEventListener("resize", applyLayout);
+  window.addEventListener("orientationchange", applyLayout);
 
-  var toastTimer = null;
-  function toast(msg){
-    var t = $("toast");
+  /* ---------- Fullscreen ---------- */
+  var fsToastTimer = null;
+  function fsToast(msg) {
+    var t = el("fs-toast");
     t.textContent = msg;
     t.classList.add("show");
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(function(){ t.classList.remove("show"); }, 2600);
+    clearTimeout(fsToastTimer);
+    fsToastTimer = setTimeout(function () { t.classList.remove("show"); }, 6000);
   }
-
-  var modalCallback = null;
-  function confirmModal(title, text, okLabel, cb){
-    $("modalTitle").textContent = title;
-    $("modalText").textContent = text;
-    $("modalOk").textContent = okLabel || "実行する";
-    modalCallback = cb;
-    $("modalBack").classList.add("show");
+  function isFullscreen() {
+    return !!(document.fullscreenElement || document.webkitFullscreenElement);
   }
-  $("modalCancel").addEventListener("click", function(){
-    $("modalBack").classList.remove("show"); modalCallback = null;
-  });
-  $("modalBack").addEventListener("click", function(e){
-    if(e.target === $("modalBack")){ $("modalBack").classList.remove("show"); modalCallback = null; }
-  });
-  $("modalOk").addEventListener("click", function(){
-    $("modalBack").classList.remove("show");
-    var cb = modalCallback; modalCallback = null;
-    if(cb) cb();
-  });
-
-  // opts.skipSync: サーバーから読み込んだ内容やリセットなど、自動保存しない保存
-  // opts.keepTimestamp: updatedAt を更新しない（サーバーの値をそのまま保持）
-  function persist(opts){
-    opts = opts || {};
-    if(!opts.keepTimestamp) state.updatedAt = new Date().toISOString();
-    saveJSON(STATE_KEY, state);
-    if(!opts.skipSync){
-      dataVersion++;
-      syncDirty = true;
-      scheduleAutoSave();
-    }
-  }
-  function persistSettings(){ saveJSON(SETTINGS_KEY, settings); }
-
-  function copyText(text, doneMsg){
-    function fallback(){
-      var ta = document.createElement("textarea");
-      ta.value = text;
-      ta.style.position = "fixed"; ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      var ok = false;
-      try{ ok = document.execCommand("copy"); }catch(e){}
-      document.body.removeChild(ta);
-      toast(ok ? doneMsg : "コピーできませんでした。長押しで選択してコピーしてください。");
-    }
-    if(navigator.clipboard && navigator.clipboard.writeText){
-      navigator.clipboard.writeText(text).then(function(){ toast(doneMsg); }, fallback);
-    }else{
-      fallback();
-    }
-  }
-
-  /* ---------------- settlement math ---------------- */
-  function computeSettlement(){
-    var paid = {}, share = {};
-    state.members.forEach(function(m){ paid[m.id] = 0; share[m.id] = 0; });
-    var total = 0;
-    state.expenses.forEach(function(e){
-      total += e.amount;
-      if(paid[e.payerId] !== undefined) paid[e.payerId] += e.amount;
-      var parts = e.participantIds.filter(function(id){ return share[id] !== undefined; });
-      if(parts.length === 0) return;
-      var base = Math.floor(e.amount / parts.length);
-      var remainder = e.amount - base * parts.length; // 0 .. parts.length-1 円
-      parts.forEach(function(id, idx){
-        share[id] += base + (idx < remainder ? 1 : 0);
-      });
+  function renderFullscreenButtons() {
+    var fs = isFullscreen();
+    document.documentElement.classList.toggle("is-fullscreen", fs);
+    document.querySelectorAll('[data-act="fullscreen"]').forEach(function (b) {
+      b.setAttribute("aria-label", fs ? "全画面表示を解除する" : "全画面表示にする");
+      var ic = b.querySelector("[data-icon]");
+      if (ic) ic.innerHTML = icon(fs ? "shrink" : "expand", 17);
+      var lab = b.querySelector(".fs-label");
+      if (lab) lab.textContent = fs ? "全画面を解除" : "全画面";
     });
-    var balances = state.members.map(function(m){
-      return { id:m.id, name:m.name, paid:paid[m.id], share:share[m.id], balance:paid[m.id]-share[m.id] };
-    });
-    // greedy matching: biggest debtor -> biggest creditor (at most n-1 transfers)
-    var debtors = balances.filter(function(b){ return b.balance < 0; })
-      .map(function(b){ return { id:b.id, name:b.name, rest:-b.balance }; })
-      .sort(function(a,b){ return b.rest - a.rest; });
-    var creditors = balances.filter(function(b){ return b.balance > 0; })
-      .map(function(b){ return { id:b.id, name:b.name, rest:b.balance }; })
-      .sort(function(a,b){ return b.rest - a.rest; });
-    var transfers = [];
-    var i = 0, j = 0;
-    while(i < debtors.length && j < creditors.length){
-      var amt = Math.min(debtors[i].rest, creditors[j].rest);
-      if(amt > 0){
-        transfers.push({ fromId:debtors[i].id, fromName:debtors[i].name,
-                         toId:creditors[j].id, toName:creditors[j].name, amount:amt });
+  }
+  function fullscreenUnavailable() {
+    fsToast("この環境では全画面ボタンが使えません。Safari の共有メニューから「ホーム画面に追加」して開くと全画面で表示されます。");
+  }
+  function toggleFullscreen() {
+    if (isFullscreen()) {
+      var exit = document.exitFullscreen || document.webkitExitFullscreen;
+      if (exit) {
+        var p = exit.call(document);
+        if (p && p.catch) p.catch(function () {});
       }
-      debtors[i].rest -= amt;
-      creditors[j].rest -= amt;
-      if(debtors[i].rest === 0) i++;
-      if(creditors[j].rest === 0) j++;
-    }
-    return { total:total, balances:balances, transfers:transfers };
-  }
-
-  /* ---------------- rendering ---------------- */
-  function render(){
-    var result = computeSettlement();
-
-    // header
-    if(document.activeElement !== $("groupName")) $("groupName").value = state.groupName;
-    $("statTotal").textContent = yen(result.total);
-    $("statMembers").innerHTML = state.members.length + "<small> 人</small>";
-    $("statExpenses").innerHTML = state.expenses.length + "<small> 件</small>";
-    $("statTransfers").innerHTML = result.transfers.length + "<small> 件</small>";
-    var badge = $("settleBadge");
-    badge.hidden = result.transfers.length === 0;
-    badge.textContent = result.transfers.length;
-    renderSyncDot();
-    renderMembers();
-    renderExpenseFormOptions();
-    renderExpenseList(result);
-    renderSettlement(result);
-    renderSettings();
-  }
-
-  function renderSyncDot(){
-    var dot = $("syncDot");
-    dot.classList.toggle("on", syncUi.kind === "on" || syncUi.kind === "saved");
-    dot.classList.toggle("busy", syncUi.kind === "busy");
-    dot.classList.toggle("err", syncUi.kind === "error");
-    $("syncDotText").textContent = syncUi.text;
-  }
-  function setSyncUi(kind, text){
-    syncUi = { kind:kind, text:text };
-    renderSyncDot();
-  }
-
-  function renderMembers(){
-    var box = $("memberChips");
-    box.innerHTML = state.members.map(function(m){
-      return '<span class="chip">' + esc(m.name) +
-        '<button type="button" data-remove-member="' + esc(m.id) + '" aria-label="' + esc(m.name) + 'を削除">×</button></span>';
-    }).join("");
-    $("memberEmpty").hidden = state.members.length > 0;
-    box.querySelectorAll("[data-remove-member]").forEach(function(btn){
-      btn.addEventListener("click", function(){ removeMember(btn.getAttribute("data-remove-member")); });
-    });
-  }
-
-  function renderExpenseFormOptions(){
-    var payerSel = $("expPayer");
-    var prevPayer = payerSel.value;
-    payerSel.innerHTML = state.members.map(function(m){
-      return '<option value="' + esc(m.id) + '">' + esc(m.name) + '</option>';
-    }).join("");
-    if(memberById(prevPayer)) payerSel.value = prevPayer;
-
-    var box = $("expParticipants");
-    if(state.members.length === 0){
-      box.innerHTML = '<span style="color:var(--muted);font-size:14px">先にメンバーを追加してください。</span>';
       return;
     }
-    box.innerHTML = state.members.map(function(m){
-      var checked = (formParticipantSelection === null || formParticipantSelection.indexOf(m.id) >= 0)
-        ? " checked" : "";
-      return '<label class="p-chip"><input type="checkbox" value="' + esc(m.id) + '"' + checked + '>' +
-        esc(m.name) + '</label>';
-    }).join("");
-    box.querySelectorAll('input[type="checkbox"]').forEach(function(cb){
-      cb.addEventListener("change", function(){
-        formParticipantSelection = selectedParticipantIds();
-      });
-    });
+    var root = document.documentElement;
+    var req = root.requestFullscreen || root.webkitRequestFullscreen;
+    if (!req) { fullscreenUnavailable(); return; }
+    try {
+      var r = req.call(root);
+      if (r && r.catch) r.catch(fullscreenUnavailable);
+    } catch (e) { fullscreenUnavailable(); }
   }
+  document.addEventListener("fullscreenchange", function () { renderFullscreenButtons(); applyLayout(); });
+  document.addEventListener("webkitfullscreenchange", function () { renderFullscreenButtons(); applyLayout(); });
 
-  function selectedParticipantIds(){
-    var ids = [];
-    $("expParticipants").querySelectorAll('input[type="checkbox"]:checked').forEach(function(cb){
-      ids.push(cb.value);
-    });
-    return ids;
+  function openSettings() {
+    settingsOpen = true;
+    el("relay-url").value = settings.relayUrl;
+    el("control-key").value = settings.controlKey;
+    renderDeviceSettings();
+    renderLayoutSettings();
+    renderDimSettings();
+    el("settings").classList.add("open");
+    tickClock();
   }
-
-  function renderExpenseList(result){
-    var list = $("expenseList");
-    var sorted = state.expenses.slice().sort(function(a,b){
-      if(a.date !== b.date) return a.date < b.date ? 1 : -1;
-      return b.createdAt - a.createdAt;
-    });
-    list.innerHTML = sorted.map(function(e){
-      var parts = e.participantIds.map(memberName).join("、");
-      var per = e.participantIds.length ? Math.round(e.amount / e.participantIds.length) : 0;
-      return '<div class="expense">' +
-        '<div class="expense-head"><span class="expense-title">' + esc(e.title) + '</span>' +
-        '<span class="expense-amount">' + yen(e.amount) + '</span></div>' +
-        '<div class="expense-meta">' + formatDate(e.date) + '　<span class="payer">' +
-          esc(memberName(e.payerId)) + ' が支払い</span><br>' +
-          '対象：' + esc(parts) + '（' + e.participantIds.length + '人・1人あたり約 ' + yen(per) + '）</div>' +
-        '<div class="expense-actions">' +
-          '<button type="button" class="btn small" data-edit-expense="' + esc(e.id) + '">編集</button>' +
-          '<button type="button" class="btn small danger" data-delete-expense="' + esc(e.id) + '">削除</button>' +
-        '</div></div>';
-    }).join("");
-    $("expenseEmpty").hidden = state.expenses.length > 0;
-    $("expenseTotalRow").hidden = state.expenses.length === 0;
-    $("expenseTotal").textContent = yen(result.total);
-    list.querySelectorAll("[data-edit-expense]").forEach(function(btn){
-      btn.addEventListener("click", function(){ startEditExpense(btn.getAttribute("data-edit-expense")); });
-    });
-    list.querySelectorAll("[data-delete-expense]").forEach(function(btn){
-      btn.addEventListener("click", function(){ deleteExpense(btn.getAttribute("data-delete-expense")); });
-    });
+  function closeSettings() {
+    settingsOpen = false;
+    el("settings").classList.remove("open");
+    notice("");
+    tickClock();
   }
+  el("settings-close").addEventListener("click", closeSettings);
+  el("settings").addEventListener("click", function (e) {
+    if (e.target === el("settings")) closeSettings();
+  });
 
-  function renderSettlement(result){
-    var tBox = $("transferList");
-    if(result.transfers.length > 0){
-      tBox.innerHTML = result.transfers.map(function(t){
-        return '<div class="transfer"><span class="who">' + esc(t.fromName) + '</span>' +
-          '<span class="arrow">→</span><span class="who">' + esc(t.toName) + '</span>' +
-          '<span class="amt">' + yen(t.amount) + '</span></div>';
-      }).join("");
-      $("transferEmpty").hidden = true;
-    }else{
-      tBox.innerHTML = "";
-      if(state.expenses.length > 0 && state.members.length > 0){
-        tBox.innerHTML = '<div class="settled">精算は完了しています。送金は不要です。</div>';
-        $("transferEmpty").hidden = true;
-      }else{
-        $("transferEmpty").hidden = false;
-      }
-    }
-    $("copyResultBtn").disabled = state.expenses.length === 0;
-
-    var bBox = $("balanceList");
-    $("balanceEmpty").hidden = state.members.length > 0;
-    var maxAbs = 0;
-    result.balances.forEach(function(b){ maxAbs = Math.max(maxAbs, Math.abs(b.balance)); });
-    bBox.innerHTML = result.balances.map(function(b){
-      var cls = b.balance > 0 ? "pos" : (b.balance < 0 ? "neg" : "zero");
-      var sign = b.balance > 0 ? "+" : (b.balance < 0 ? "−" : "");
-      var label = b.balance > 0 ? "受け取る" : (b.balance < 0 ? "支払う" : "精算済み");
-      var width = maxAbs ? Math.round(Math.abs(b.balance) / maxAbs * 100) : 0;
-      return '<div class="balance">' +
-        '<div class="balance-head"><span class="balance-name">' + esc(b.name) + '</span>' +
-        '<span class="balance-num ' + cls + '">' + sign + yen(Math.abs(b.balance)) +
-        ' <small style="font-size:12px">' + label + '</small></span></div>' +
-        '<div class="balance-detail">払った額 ' + yen(b.paid) + ' − 負担額 ' + yen(b.share) + '</div>' +
-        '<div class="bar-track"><div class="bar' + (b.balance < 0 ? " neg" : "") +
-        '" style="width:' + width + '%"></div></div></div>';
-    }).join("");
-  }
-
-  function renderSettings(){
-    if(document.activeElement !== $("setWorkerUrl")) $("setWorkerUrl").value = settings.workerUrl;
-    if(document.activeElement !== $("setRoomId")) $("setRoomId").value = settings.roomId;
-    if(document.activeElement !== $("setKey")) $("setKey").value = settings.key;
-    $("lastSync").textContent = settings.lastSyncAt
-      ? "最終同期：" + new Date(settings.lastSyncAt).toLocaleString("ja-JP")
-      : "最終同期：まだ同期していません";
-  }
-
-  /* ---------------- members ---------------- */
-  $("memberForm").addEventListener("submit", function(e){
+  el("control-key").addEventListener("change", function () {
+    settings.controlKey = el("control-key").value.trim();
+    saveSettings();
+    notice(settings.controlKey
+      ? "操作キーを保存しました。照明・エアコンを操作できます。"
+      : "操作キーを削除しました。操作ボタンからは送信されません。");
+  });
+  el("relay-form").addEventListener("submit", function (e) {
     e.preventDefault();
-    var name = $("memberName").value.trim();
-    if(!name){ toast("名前を入力してください"); return; }
-    var dup = state.members.some(function(m){ return m.name === name; });
-    if(dup){ toast("同じ名前のメンバーが既にいます"); return; }
-    state.members.push({ id: uid(), name: name });
-    $("memberName").value = "";
-    persist(); render();
-    $("memberName").focus();
+    settings.controlKey = el("control-key").value.trim();
+    saveSettings();
+    var url = el("relay-url").value.trim();
+    if (!url) { notice("中継エンドポイントURLを入力してください。"); return; }
+    if (!/^https?:\/\//i.test(url)) { notice("URLは https:// から始まる形式で入力してください。"); return; }
+    settings.relayUrl = url;
+    saveSettings();
+    room = null; roomError = null;
+    notice("接続テスト中…");
+    fetchRoom().then(function (ok) {
+      notice(ok
+        ? "接続しました。" + deviceLabel(settings.deviceSource) + "の温度と湿度を表示します。"
+        : "保存しましたが、まだ取得できていません。中継側のURL・応答（CORS許可を含む）を確認してください。");
+    });
+  });
+  document.querySelectorAll("#device-modes button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var source = b.getAttribute("data-device");
+      if (source === settings.deviceSource) return;
+      settings.deviceSource = source;
+      saveSettings();
+      renderDeviceSettings();
+      roomRequestSeq++; /* drop any in-flight reading from the other source */
+      room = null; roomError = null; roomLoading = false;
+      renderRoom();
+      if (!settings.relayUrl) {
+        notice("取得元を" + deviceLabel(source) + "に設定しました。中継エンドポイントURLを登録すると表示されます。");
+        return;
+      }
+      notice("取得元を" + deviceLabel(source) + "に切り替えました。取得中…");
+      fetchRoom().then(function (ok) {
+        notice(ok
+          ? "取得元を" + deviceLabel(source) + "に切り替えました。"
+          : "取得元を" + deviceLabel(source) + "に切り替えましたが、まだ取得できていません。中継側のシークレット（" +
+            (source === "hub2" ? "SWITCHBOT_HUB2_DEVICE_ID" : "SWITCHBOT_DEVICE_ID") + "）と応答を確認してください。");
+      });
+    });
+  });
+  el("relay-clear").addEventListener("click", function () {
+    settings.relayUrl = "";
+    saveSettings();
+    roomRequestSeq++; roomLoading = false;
+    el("relay-url").value = "";
+    room = null; roomError = null;
+    renderRoom();
+    notice("接続を解除し、保存していた中継エンドポイントURLを削除しました。");
+  });
+  el("worker-copy").addEventListener("click", function () {
+    var code = el("worker-code").textContent;
+    function done() { notice("Cloudflare Workers 用コードをコピーしました。"); }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(code).then(done, function () { notice("コピーできませんでした。コード部分を長押しで選択してください。"); });
+    } else {
+      notice("コピーできませんでした。コード部分を長押しで選択してください。");
+    }
   });
 
-  function removeMember(id){
-    var used = state.expenses.some(function(e){
-      return e.payerId === id || e.participantIds.indexOf(id) >= 0;
+  document.querySelectorAll("#dim-modes button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var mode = b.getAttribute("data-mode");
+      if (mode === "custom" && settings.dimStart === settings.dimEnd) {
+        notice("開始と終了が同じ時刻のため、まだ保存されていません。異なる時刻にしてください。");
+        settings.dimMode = "custom";
+        renderDimSettings();
+        return;
+      }
+      settings.dimMode = mode;
+      saveSettings();
+      renderDimSettings();
+      tickClock();
     });
-    if(used){
-      toast(memberName(id) + " さんは支出に使われているため削除できません。先に該当の支出を編集・削除してください。");
+  });
+  function dimTimeChanged() {
+    var start = el("dim-start").value, end = el("dim-end").value;
+    if (!start || !end) return;
+    settings.dimStart = start;
+    settings.dimEnd = end;
+    settings.dimMode = "custom";
+    if (start === end) {
+      renderDimSettings();
+      notice("開始と終了が同じ時刻のため、まだ保存されていません。異なる時刻にしてください。");
       return;
     }
-    state.members = state.members.filter(function(m){ return m.id !== id; });
-    if(formParticipantSelection){
-      formParticipantSelection = formParticipantSelection.filter(function(x){ return x !== id; });
-    }
-    persist(); render();
+    saveSettings();
+    renderDimSettings();
+    notice("減光時間を " + start + "〜" + end + " に設定しました。");
+    tickClock();
   }
+  el("dim-start").addEventListener("change", dimTimeChanged);
+  el("dim-end").addEventListener("change", dimTimeChanged);
 
-  $("groupName").addEventListener("input", function(){
-    state.groupName = $("groupName").value.slice(0,60);
-    persist();
-  });
-
-  /* ---------------- expenses ---------------- */
-  function showExpenseError(msg){
-    var el = $("expenseError");
-    el.textContent = msg || "";
-    el.classList.toggle("show", !!msg);
-  }
-
-  function resetExpenseForm(){
-    editingExpenseId = null;
-    formParticipantSelection = null;
-    $("expTitle").value = "";
-    $("expAmount").value = "";
-    $("expDate").value = todayStr();
-    $("expenseFormTitle").textContent = "支出を追加";
-    $("expenseSubmitBtn").textContent = "支出を追加する";
-    $("cancelEditBtn").hidden = true;
-    showExpenseError("");
-  }
-
-  $("expenseForm").addEventListener("submit", function(e){
-    e.preventDefault();
-    showExpenseError("");
-    if(state.members.length === 0){
-      showExpenseError("先にメンバーを追加してください。");
-      return;
-    }
-    var title = $("expTitle").value.trim();
-    var amount = Math.round(Number(String($("expAmount").value).replace(/[^0-9.]/g,"")));
-    var payerId = $("expPayer").value;
-    var participants = selectedParticipantIds();
-    var date = $("expDate").value || todayStr();
-
-    if(!title){ showExpenseError("内容を入力してください。"); $("expTitle").focus(); return; }
-    if(!isFinite(amount) || amount <= 0){ showExpenseError("金額を1円以上で入力してください。"); $("expAmount").focus(); return; }
-    if(!memberById(payerId)){ showExpenseError("支払った人を選んでください。"); return; }
-    if(participants.length === 0){ showExpenseError("割り勘の対象メンバーを1人以上選んでください。"); return; }
-
-    if(editingExpenseId){
-      var target = null;
-      state.expenses.forEach(function(x){ if(x.id === editingExpenseId) target = x; });
-      if(target){
-        target.title = title; target.amount = amount; target.payerId = payerId;
-        target.participantIds = participants; target.date = date;
-      }
-      toast("支出を更新しました");
-    }else{
-      state.expenses.push({
-        id: uid(), title: title, amount: amount, payerId: payerId,
-        participantIds: participants, date: date, createdAt: Date.now()
-      });
-      toast("支出を追加しました");
-    }
-    persist();
-    resetExpenseForm();
-    render();
-  });
-
-  function startEditExpense(id){
-    var target = null;
-    state.expenses.forEach(function(x){ if(x.id === id) target = x; });
-    if(!target) return;
-    editingExpenseId = id;
-    formParticipantSelection = target.participantIds.slice();
-    $("expTitle").value = target.title;
-    $("expAmount").value = target.amount;
-    $("expDate").value = target.date;
-    $("expenseFormTitle").textContent = "支出を編集";
-    $("expenseSubmitBtn").textContent = "この内容で更新する";
-    $("cancelEditBtn").hidden = false;
-    showExpenseError("");
-    renderExpenseFormOptions();
-    $("expPayer").value = target.payerId;
-    $("expenseFormCard").scrollIntoView({ behavior:"smooth", block:"start" });
-  }
-
-  $("cancelEditBtn").addEventListener("click", function(){
-    resetExpenseForm(); render();
-  });
-
-  function deleteExpense(id){
-    var target = null;
-    state.expenses.forEach(function(x){ if(x.id === id) target = x; });
-    if(!target) return;
-    confirmModal("支出を削除しますか？",
-      "「" + target.title + "」（" + yen(target.amount) + "）を削除します。この操作は取り消せません。",
-      "削除する",
-      function(){
-        state.expenses = state.expenses.filter(function(x){ return x.id !== id; });
-        if(editingExpenseId === id) resetExpenseForm();
-        persist(); render();
-        toast("支出を削除しました");
-      });
-  }
-
-  $("selectAllBtn").addEventListener("click", function(){
-    formParticipantSelection = null; renderExpenseFormOptions();
-  });
-  $("selectNoneBtn").addEventListener("click", function(){
-    formParticipantSelection = []; renderExpenseFormOptions();
-  });
-
-  /* ---------------- copy settlement ---------------- */
-  $("copyResultBtn").addEventListener("click", function(){
-    var result = computeSettlement();
-    var lines = [];
-    lines.push("【" + (state.groupName.trim() || "割り勘") + "】精算結果");
-    lines.push("合計：" + yen(result.total) + "（支出 " + state.expenses.length + "件）");
-    lines.push("");
-    if(result.transfers.length === 0){
-      lines.push("精算は完了しています。送金は不要です。");
-    }else{
-      lines.push("■ 送金のお願い");
-      result.transfers.forEach(function(t){
-        lines.push("・" + t.fromName + " → " + t.toName + "　" + yen(t.amount));
-      });
-    }
-    lines.push("");
-    lines.push("■ 各自の収支（払った額 − 負担額）");
-    result.balances.forEach(function(b){
-      var sign = b.balance > 0 ? "+" : (b.balance < 0 ? "−" : "±");
-      lines.push("・" + b.name + "：" + sign + yen(Math.abs(b.balance)) +
-        "（払った額 " + yen(b.paid) + " / 負担額 " + yen(b.share) + "）");
+  /* ---------- Refresh / settings buttons (delegated) ---------- */
+  var refreshing = false;
+  function refreshAll() {
+    if (refreshing) return;
+    refreshing = true;
+    document.querySelectorAll('[data-act="refresh"] [data-icon]').forEach(function (s) {
+      s.firstChild && s.firstChild.classList.add("spin");
     });
-    copyText(lines.join("\n"), "精算結果をコピーしました");
-  });
-
-  /* ---------------- tabs ---------------- */
-  document.querySelectorAll(".tab-btn").forEach(function(btn){
-    btn.addEventListener("click", function(){
-      var tab = btn.getAttribute("data-tab");
-      document.querySelectorAll(".tab-btn").forEach(function(b){
-        b.setAttribute("aria-selected", b === btn ? "true" : "false");
-      });
-      ["record","settle","settings"].forEach(function(name){
-        $("tab-" + name).hidden = name !== tab;
-      });
-      window.scrollTo({ top: 0, behavior: "smooth" });
-    });
-  });
-
-  /* ---------------- sync ---------------- */
-  function configKey(){
-    return settings.workerUrl.trim().replace(/\/+$/, "") + "\n" +
-      settings.roomId.trim() + "\n" + settings.key;
-  }
-  function activateSync(){
-    syncActive = true;
-    activeConfigKey = configKey();
-  }
-  function readSettingsFromInputs(){
-    settings.workerUrl = $("setWorkerUrl").value.trim();
-    settings.roomId = $("setRoomId").value.trim();
-    settings.key = $("setKey").value;
-    persistSettings();
-    if(activeConfigKey && configKey() !== activeConfigKey){
-      // 設定が変わったら、意図しない上書きを避けるため自動同期を止める
-      if(syncActive || syncUi.kind !== "local"){
-        syncActive = false;
-        clearTimeout(syncSaveTimer);
-        setSyncUi("local", "同期オフ");
-        setSyncStatus("info", "同期設定を変更しました。「サーバーから読み込む」か「サーバーへ保存する」を押すと、この設定で自動同期が有効になります。");
-      }
-    }else if(activeConfigKey && configKey() === activeConfigKey && !syncActive){
-      syncActive = true;
-      setSyncUi(syncDirty ? "busy" : "saved", syncDirty ? "保存待ち…" : "同期済み");
-      if(syncDirty) scheduleAutoSave();
-    }else if(!syncActive){
-      setSyncUi(isSyncConfigured() ? "on" : "local",
-        isSyncConfigured() ? "同期設定あり" : "ローカル保存");
-    }
-  }
-  ["setWorkerUrl","setRoomId","setKey"].forEach(function(id){
-    $(id).addEventListener("input", readSettingsFromInputs);
-  });
-
-  function syncEndpoint(){
-    if(!isSyncConfigured()) return null;
-    var base = settings.workerUrl.trim().replace(/\/+$/, "");
-    return base + "/room/" + encodeURIComponent(settings.roomId.trim());
-  }
-  function setSyncStatus(kind, msg){
-    var el = $("syncStatus");
-    el.className = "sync-status show " + kind;
-    el.textContent = msg;
-  }
-  function markSynced(){
-    settings.lastSyncAt = new Date().toISOString();
-    persistSettings();
-    renderSettings();
-  }
-  function syncErrorMessage(err, status){
-    if(status === 401) return "合言葉が一致しません（HTTP 401）。Workerの ACCESS_KEY と同じ値か確認してください。";
-    if(status === 404) return "サーバーにこのルームのデータがまだありません（HTTP 404）。先に「サーバーへ保存する」を押してください。";
-    if(status) return "同期に失敗しました（HTTP " + status + "）。Worker URL とルームIDを確認してください。";
-    return "同期に失敗しました。ネットワーク接続、Worker URL、CORS設定を確認してください。" +
-      (err && err.message ? "（" + err.message + "）" : "");
-  }
-  function setSyncButtonsBusy(busy){
-    $("syncLoadBtn").disabled = busy;
-    $("syncSaveBtn").disabled = busy;
-  }
-
-  function scheduleAutoSave(immediate){
-    if(!syncActive || !isSyncConfigured()) return;
-    setSyncUi("busy", "保存待ち…");
-    clearTimeout(syncSaveTimer);
-    syncSaveTimer = setTimeout(function(){ performSave(); }, immediate ? 50 : 900);
-  }
-
-  function performSave(opts){
-    opts = opts || {};
-    var url = syncEndpoint();
-    if(!url) return Promise.resolve(false);
-    if(syncInFlight){ syncSaveQueued = true; return Promise.resolve(false); }
-    clearTimeout(syncSaveTimer);
-    syncInFlight = "save";
-    var versionAtStart = dataVersion;
-    var configAtStart = configKey();
-    var roomAtStart = settings.roomId.trim();
-    setSyncButtonsBusy(true);
-    setSyncUi("busy", "保存中…");
-    if(opts.manual) setSyncStatus("info", "サーバーへ保存しています…");
-    return fetch(url, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json", "X-Key": settings.key },
-      body: JSON.stringify(state)
-    }).then(function(res){
-      if(!res.ok) throw { status: res.status };
-      markSynced();
-      if(configKey() === configAtStart){
-        if(dataVersion === versionAtStart){
-          syncDirty = false;
-          setSyncUi("saved", "保存済み");
-        }else{
-          setSyncUi("busy", "保存待ち…");
-        }
-      }
-      setSyncStatus("ok", opts.manual
-        ? "サーバーへ保存しました（ルームID：" + roomAtStart + "）。以降の変更は自動で保存されます。"
-        : "自動で保存しました（ルームID：" + roomAtStart + "）。");
-      if(opts.manual) toast("同期しました");
-      return true;
-    }).catch(function(err){
-      setSyncUi("error", "同期エラー");
-      setSyncStatus("err", syncErrorMessage(err, err && err.status) +
-        " 変更はこの端末に保存されています。次の編集か「サーバーへ保存する」で再試行できます。");
-      return false;
-    }).then(function(result){
-      syncInFlight = null;
-      setSyncButtonsBusy(false);
-      var needsAgain = syncActive && syncDirty && result &&
-        (syncSaveQueued || dataVersion !== versionAtStart);
-      syncSaveQueued = false;
-      if(needsAgain) scheduleAutoSave(true);
-      return result;
+    Promise.all([fetchWeather(), fetchRoom()]).then(function () {
+      refreshing = false;
+      document.querySelectorAll(".spin").forEach(function (s) { s.classList.remove("spin"); });
     });
   }
-
-  function loadFromServer(opts){
-    opts = opts || {};
-    var url = syncEndpoint();
-    if(!url) return Promise.resolve(false);
-    if(syncInFlight) return Promise.resolve(false);
-    clearTimeout(syncSaveTimer);
-    syncInFlight = "load";
-    lastLoadStartedAt = Date.now();
-    var versionAtStart = dataVersion;
-    var configAtStart = configKey();
-    var roomAtStart = settings.roomId.trim();
-    setSyncButtonsBusy(true);
-    setSyncUi("busy", "読み込み中…");
-    if(!opts.background) setSyncStatus("info", "サーバーから読み込んでいます…");
-    return fetch(url, {
-      method: "GET",
-      headers: { "X-Key": settings.key }
-    }).then(function(res){
-      if(!res.ok) throw { status: res.status };
-      return res.json();
-    }).then(function(data){
-      if(configKey() !== configAtStart) return false; // 読み込み中に設定が変わった
-      if(dataVersion !== versionAtStart){
-        // 読み込み中に編集された場合はこの端末の内容を優先して保存する
-        setSyncStatus("info", "読み込み中に編集があったため、この端末の内容を優先して保存します。");
-        scheduleAutoSave(true);
-        return false;
-      }
-      var incoming = sanitizeState(data);
-      if(opts.source === "saved"){
-        // 保存済み設定での起動時：この端末の方が新しければ未同期の編集として保存する
-        var localTime = Date.parse(state.updatedAt || "") || 0;
-        var serverTime = Date.parse(incoming.updatedAt || "") || 0;
-        var hasLocal = state.members.length > 0 || state.expenses.length > 0 || !!state.groupName;
-        if(hasLocal && localTime > serverTime){
-          syncDirty = true;
-          setSyncStatus("info", "この端末のデータの方が新しいため、サーバーへ保存します。");
-          scheduleAutoSave(true);
-          return false;
-        }
-      }
-      var changed = JSON.stringify(incoming) !== JSON.stringify(state);
-      state = incoming;
-      syncDirty = false;
-      syncSaveQueued = false;
-      if(opts.background){
-        var editingGone = editingExpenseId && !state.expenses.some(function(x){
-          return x.id === editingExpenseId;
-        });
-        if(editingGone) resetExpenseForm();
-      }else{
-        resetExpenseForm();
-      }
-      persist({ skipSync:true, keepTimestamp:true });
-      markSynced();
-      render();
-      setSyncUi("saved", "同期済み");
-      if(opts.background){
-        if(changed){
-          setSyncStatus("ok", "最新のデータを読み込みました（メンバー " + state.members.length +
-            "人・支出 " + state.expenses.length + "件）。");
-          toast("最新のデータに更新しました");
-        }
-      }else{
-        setSyncStatus("ok", "サーバーから読み込みました（メンバー " + state.members.length +
-          "人・支出 " + state.expenses.length + "件）。以降の変更は自動で保存されます。");
-        if(opts.toastOnSuccess) toast("同期しました");
-      }
-      return true;
-    }).catch(function(err){
-      var status = err && err.status;
-      if(status === 404 && !opts.manual){
-        setSyncUi("on", "同期オン");
-        setSyncStatus("info", "サーバーにこのルームのデータがまだありません（ルームID：" +
-          roomAtStart + "）。編集すると自動で保存されます。");
-      }else{
-        setSyncUi("error", "同期エラー");
-        setSyncStatus("err", syncErrorMessage(err, status) +
-          (syncDirty ? " 変更はこの端末に保存されています。" : ""));
-      }
-      if(dataVersion !== versionAtStart && syncDirty) scheduleAutoSave(true);
-      return false;
-    }).then(function(result){
-      if(syncInFlight === "load") syncInFlight = null;
-      setSyncButtonsBusy(false);
-      if(syncSaveQueued){
-        syncSaveQueued = false;
-        if(syncActive && syncDirty) scheduleAutoSave(true);
-      }
-      return result;
-    });
-  }
-
-  $("syncSaveBtn").addEventListener("click", function(){
-    readSettingsFromInputs();
-    if(!syncEndpoint()){
-      setSyncStatus("err", "Worker URL・ルームID・合言葉をすべて入力してください。未設定の場合はこのブラウザ内だけに保存されます。");
-      return;
-    }
-    activateSync();
-    performSave({ manual:true });
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest ? e.target.closest("[data-act]") : null;
+    if (!btn) return;
+    if (btn.getAttribute("data-act") === "refresh") refreshAll();
+    if (btn.getAttribute("data-act") === "controls") openControls();
+    if (btn.getAttribute("data-act") === "settings") openSettings();
+    if (btn.getAttribute("data-act") === "fullscreen") toggleFullscreen();
   });
 
-  $("syncLoadBtn").addEventListener("click", function(){
-    readSettingsFromInputs();
-    if(!syncEndpoint()){
-      setSyncStatus("err", "Worker URL・ルームID・合言葉をすべて入力してください。未設定の場合はこのブラウザ内だけに保存されます。");
-      return;
-    }
-    function doLoad(){
-      activateSync();
-      loadFromServer({ manual:true, source:"manual", toastOnSuccess:true });
-    }
-    if(state.members.length > 0 || state.expenses.length > 0){
-      confirmModal("サーバーのデータで置き換えますか？",
-        "この端末の現在のデータは、サーバー（ルームID：" + settings.roomId.trim() + "）の内容で置き換わります。以降の変更は自動で保存されます。",
-        "読み込む", doLoad);
-    }else{
-      doLoad();
-    }
+  /* ---------- Boot: 1-second clock, 1-minute data refresh ---------- */
+  applyLayout();
+  renderFullscreenButtons();
+  tickClock();
+  setInterval(tickClock, 1000);
+  renderRoom();
+  refreshAll();
+  setInterval(refreshAll, 60 * 1000);
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) { tickClock(); refreshAll(); }
   });
-
-  /* ---------------- shared URL ---------------- */
-  $("shareUrlBtn").addEventListener("click", function(){
-    readSettingsFromInputs();
-    if(!isSyncConfigured()){
-      setSyncStatus("err", "共有URLを作るには、Worker URL・ルームID・合言葉をすべて入力してください。入力後に「サーバーへ保存する」を押してから共有するのがおすすめです。");
-      toast("同期設定をすべて入力してください");
-      return;
-    }
-    var base = window.location.href.split("#")[0].split("?")[0];
-    var qs = new URLSearchParams();
-    qs.set("worker", settings.workerUrl.trim());
-    qs.set("room", settings.roomId.trim());
-    qs.set("key", settings.key);
-    var shareUrl = base + "?" + qs.toString();
-    $("shareUrlText").value = shareUrl;
-    $("shareUrlWrap").hidden = false;
-    setSyncStatus("ok", "共有URLを作成しました。相手はURLを開くだけで同期できます。URLには合言葉が含まれるため、信頼できる相手にだけ送ってください。");
-    copyText(shareUrl, "共有URLをコピーしました");
-  });
-  $("shareUrlText").addEventListener("click", function(){ this.select(); });
-
-  /* 画面に戻ったとき・オンライン復帰時に最新化する */
-  function maybeRefreshFromServer(){
-    if(!syncActive || !isSyncConfigured() || syncInFlight) return;
-    if(syncDirty){ scheduleAutoSave(true); return; }
-    if(Date.now() - lastLoadStartedAt < 15000) return;
-    loadFromServer({ background:true, source:"background" });
-  }
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") maybeRefreshFromServer();
-  });
-  window.addEventListener("online", maybeRefreshFromServer);
-
-  /* ---------------- worker sample code ---------------- */
-  var workerCode = [
-    "// 割り勘・立替精算 同期Worker",
-    "// KVバインディング名: SPLIT_KV / シークレット: ACCESS_KEY",
-    "// GET  /room/:id  … 保存済みJSONを返す",
-    "// PUT  /room/:id  … 本文のJSONを保存する",
-    "// どちらもヘッダー X-Key: 合言葉 が必要",
-    "",
-    "const CORS_HEADERS = {",
-    "  \"Access-Control-Allow-Origin\": \"*\",",
-    "  \"Access-Control-Allow-Methods\": \"GET, PUT, OPTIONS\",",
-    "  \"Access-Control-Allow-Headers\": \"Content-Type, X-Key\",",
-    "  \"Access-Control-Max-Age\": \"86400\",",
-    "};",
-    "",
-    "function jsonResponse(body, status) {",
-    "  return new Response(JSON.stringify(body), {",
-    "    status: status || 200,",
-    "    headers: { ...CORS_HEADERS, \"Content-Type\": \"application/json; charset=utf-8\" },",
-    "  });",
-    "}",
-    "",
-    "export default {",
-    "  async fetch(request, env) {",
-    "    if (request.method === \"OPTIONS\") {",
-    "      return new Response(null, { status: 204, headers: CORS_HEADERS });",
-    "    }",
-    "",
-    "    const url = new URL(request.url);",
-    "    const match = url.pathname.match(/^\\/room\\/([^/]+)$/);",
-    "    if (!match) {",
-    "      return jsonResponse({ error: \"not found\" }, 404);",
-    "    }",
-    "",
-    "    if (!env.ACCESS_KEY || request.headers.get(\"X-Key\") !== env.ACCESS_KEY) {",
-    "      return jsonResponse({ error: \"unauthorized\" }, 401);",
-    "    }",
-    "",
-    "    const key = \"room:\" + decodeURIComponent(match[1]);",
-    "",
-    "    if (request.method === \"GET\") {",
-    "      const value = await env.SPLIT_KV.get(key);",
-    "      if (value === null) {",
-    "        return jsonResponse({ error: \"room not found\" }, 404);",
-    "      }",
-    "      return new Response(value, {",
-    "        headers: { ...CORS_HEADERS, \"Content-Type\": \"application/json; charset=utf-8\" },",
-    "      });",
-    "    }",
-    "",
-    "    if (request.method === \"PUT\") {",
-    "      const body = await request.text();",
-    "      try {",
-    "        JSON.parse(body);",
-    "      } catch (e) {",
-    "        return jsonResponse({ error: \"invalid json\" }, 400);",
-    "      }",
-    "      await env.SPLIT_KV.put(key, body);",
-    "      return jsonResponse({ ok: true });",
-    "    }",
-    "",
-    "    return jsonResponse({ error: \"method not allowed\" }, 405);",
-    "  },",
-    "};",
-    ""
-  ].join("\n");
-  $("workerCode").value = workerCode;
-  $("copyWorkerBtn").addEventListener("click", function(){
-    copyText(workerCode, "Workerコードをコピーしました");
-  });
-
-  /* ---------------- reset ---------------- */
-  $("resetBtn").addEventListener("click", function(){
-    confirmModal("すべてのデータをリセットしますか？",
-      "グループ名・メンバー・支出がすべて削除されます。この操作は取り消せません。同期設定は残り、サーバー側のデータは削除されません。",
-      "リセットする",
-      function(){
-        state = emptyState();
-        resetExpenseForm();
-        clearTimeout(syncSaveTimer);
-        syncSaveQueued = false;
-        syncDirty = false;
-        persist({ skipSync:true });
-        render();
-        toast("リセットしました");
-      });
-  });
-
-  /* ---------------- init ---------------- */
-  $("expDate").value = todayStr();
-  render();
-  if(sharedUrlIncomplete){
-    setSyncStatus("err", "共有URLのパラメータが不足しています。Worker URL・ルームID・合言葉がそろったURLを開くか、設定画面で入力してください。");
-  }
-  if(isSyncConfigured() && (sharedUrlApplied || hadSavedSyncConfig)){
-    // 共有URLで開いた場合・保存済み設定がある場合は、起動時に自動で読み込む
-    activateSync();
-    loadFromServer({
-      source: sharedUrlApplied ? "param" : "saved",
-      toastOnSuccess: sharedUrlApplied
-    });
-  }
 })();
 </script>
 </body>
